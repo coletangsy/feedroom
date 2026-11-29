@@ -21,7 +21,7 @@ from html.parser import HTMLParser
 from http.client import HTTPException
 from typing import Any
 
-from .http import NoRedirect
+from .http import NoRedirect, PublicHTTPSHandler, SameHostRedirect, require_https_url
 
 
 LOOKBACK_HOURS = 36
@@ -150,11 +150,13 @@ def is_article_url(url: str) -> bool:
 
 
 def fetch(url: str, *, follow_redirects: bool = True) -> bytes:
+    require_https_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/atom+xml, application/rss+xml, text/xml, text/html, */*"})
-    open_url = urllib.request.urlopen if follow_redirects else urllib.request.build_opener(NoRedirect()).open
+    redirect = SameHostRedirect() if follow_redirects else NoRedirect()
+    opener = urllib.request.build_opener(redirect, PublicHTTPSHandler())
     limit = 8_000_000
     try:
-        with open_url(request, timeout=20) as response:
+        with opener.open(request, timeout=20) as response:
             content = response.read(limit + 1)
     except HTTPException as error:
         raise OSError(str(error)) from error
