@@ -8,6 +8,14 @@ Feedroom is an installable Python package for a daily Hong Kong-dated AI and dat
 
 [Open the scrollable architecture diagram](docs/diagrams/feedroom-architecture.html)
 
+## Threads post formats
+
+| Post | Reader-facing output | Example |
+| --- | --- | --- |
+| Daily AI digest | Hong Kong date, up to six headline bullets, and one card per story on the scheduled run | [Published daily digest](README.md#每日-ai-摘要) |
+| Afternoon paper | A text post with one arXiv title, a short Cantonese summary and the original paper link | [Paper preview](README.md#今日讀一篇) |
+| Weekly AI digest | Coverage dates, up to three stories with original links, and one or two cards per story | [Weekly caption and card preview](README.md#每週-ai-摘要) |
+
 ## Current deployment
 
 As of v00003 (2026-11-29), the Mac uses Docker Desktop's `desktop-linux` context, the `feedroom` Compose project, and `feedroom-cards:v00003`. The `threads-state` volume is mounted at `/data`.

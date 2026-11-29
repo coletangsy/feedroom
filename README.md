@@ -1,17 +1,70 @@
 # Feedroom
 
-Feedroom 在本機 Mac 排程整理 AI 與資料科學摘要，並發佈至指定 Threads 帳戶。每日摘要第一行是香港日期（`YYYY-MM-DD`），接着用香港粵語逐行列出五至六則短標題，每篇最多六項。來源證據不足或受 500 字元上限所限時，可以少於五項。另有下午論文摘要及可選用的週日週報。 [Threads 發佈規格](https://developers.facebook.com/documentation/threads/posts)
+Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵語發佈到 Threads。三種帖文共用 `AI Threads` 主題標籤。 [AI Threads 主題](https://www.threads.com/search/?q=aithreads&serp_type=tags&hl=zh-hk) · [Threads 主題標籤](https://developers.facebook.com/documentation/threads/posts#topic-tags)
+
+## Threads 帖文與範例
+
+| 帖文 | 香港時間 | 讀者會看到甚麼 |
+| --- | --- | --- |
+| [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
+| [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文、一至兩句粵語摘要同原文連結 |
+| [每週 AI 摘要](#每週-ai-摘要) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡，附原文連結 |
+
+### 每日 AI 摘要
+
+首行是香港日期，接着逐行列出短標題。每篇最多六則。證據不足或受 500 字元上限所限時，篇幅可以短於五則。圖卡依標題順序排列，附來源，並在有足夠原文資料時補上摘要。以下是 2026 年 11 月 29 日已發佈的帖文，附六張圖卡。
 
 ```text
-2026-11-19
-• 標題一
-• 標題二
-• 標題三
-• 標題四
-• 標題五
+2026-11-29
+• LM Warden 團隊審計32個開源應用 26個浪費LLM token
+• 美團等提出 AutoRL 多代理系統自動監督強化學習
+• 論文倡議代理式機械人並提出評估框架
+• 新報告為代理式電腦圖形學提出統一分類法
+• WorldCrafter 用隱式3D記憶生成一致影片世界模型
+• Dream-RSI 用歷史探索樹重播改進探索策略
 ```
 
-帖文加上 `AI Threads` 主題標籤。預覽 JSON 的 `draft.source_urls` 和發佈紀錄會依標題順序保存每項對應的原文網址。 [AI Threads 主題](https://www.threads.com/search/?q=aithreads&serp_type=tags&hl=zh-hk) · [Threads 主題標籤](https://developers.facebook.com/documentation/threads/posts#topic-tags)
+[LM Warden 審計](https://lmwarden.com/leanprompt/audits/) · [AutoRL](https://arxiv.org/abs/2611.17790) · [Agentic Robotics](https://arxiv.org/abs/2611.18359) · [Agentic Computer Graphics](https://arxiv.org/abs/2611.01860) · [WorldCrafter](https://arxiv.org/abs/2609.24984) · [Dream-RSI](https://arxiv.org/abs/2609.14858)
+
+同一篇日更的 WorldCrafter 圖卡摘要。
+
+> WorldCrafter 學習可相機查詢嘅隱式 3D 記憶，將歷史觀察壓縮成目標視角 token，再配合近期時序上下文同少步蒸餾，支援由單張圖或文字提示串流探索場景。
+
+### 今日讀一篇
+
+純文字帖文依次顯示香港日期、欄目名、論文標題、粵語摘要及 arXiv 連結。摘要從原文交代研究問題、方法或發現。以下為 2026 年 11 月 29 日生成的預覽。
+
+```text
+2026-11-29
+今日讀一篇
+Benchmark Radar: A Living Database and Search Engine for AI Benchmarks and Evaluation
+針對研究者同開發者難以尋找相關評估、定位benchmark數據集同代碼，以及理解分數背後設定嘅問題，作者提出Benchmark Radar呢個持續更新嘅資料庫同搜尋引擎，結合每日發現同可搜尋目錄，並保留來源引用，方便查閱候選benchmark同評估證據。
+https://arxiv.org/abs/2609.11115
+```
+
+[Benchmark Radar 原文](https://arxiv.org/abs/2609.11115)
+
+### 每週 AI 摘要
+
+週報取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。帖文附涵蓋日期及各則原文連結。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年 11 月 16–22 日的預覽，包含三則消息、六張圖卡。
+
+```text
+2026-11-22
+每週 AI 摘要｜11/16–11/22（香港時間）
+• AWS 推出分散式 KV 快取代理技能助減成本
+https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill
+• AWS 正式推出 Amazon Textract Insights
+https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents
+• Google 在 Gemini API 預覽推出 Tool Retrieval
+https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval
+```
+
+[分散式 KV 快取原文](https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill/) · [Textract Insights 原文](https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents/) · [Tool Retrieval 原文](https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval/)
+
+兩張 Textract Insights 圖卡共用標題，摘要各自聚焦於推出內容及使用方法。
+
+1. AWS 宣布 Amazon Textract Insights 正式可用，用戶可用自然語言描述所需欄位，提交文件或混合文件包。系統會回傳附信心分數及頁面級根據的結構化結果，毋須訓練模型。
+2. 每份藍圖以 JSON Schema 定義欄位，可選公共藍圖或自訂；提交 S3 內最多 3,000 頁單一檔案並開啟拆分。系統會把混合文件包拆成子文件、配對藍圖並以 StartDocumentInsights 非同步擷取，每個值傳回頁面及座標根據。
 
 ## 架構
 
@@ -37,7 +90,7 @@ docker compose run --rm feedroom preview --editorial
 
 ### 圖卡預覽
 
-`preview --cards-dir` 依帖文清單的順序為每則消息輸出一張 1080 × 1350 px PNG。每張卡頂部標示「每日 AI 摘要」。JSON 的 `draft.text` 是香港日期及標題清單，`draft.cards` 包含相同標題、摘要、來源與原文網址，`card_images` 對應由 `01.png` 開始的圖檔。輸出目錄須是新目錄，重跑可另選目錄。
+`preview --cards-dir` 依帖文清單的順序為每則消息輸出一張 1080 × 1350 px PNG。每張卡頂部標示「每日 AI 摘要」。JSON 的 `draft.text` 是香港日期及標題清單，`draft.cards` 包含相同標題、摘要、來源與原文網址，`card_images` 對應由 `01.png` 開始的圖檔。預覽 JSON 的 `draft.source_urls` 和發佈紀錄會按標題順序保存原文連結。輸出目錄須是新目錄，重跑可另選目錄。
 
 在 Python 環境安裝 `.[cards]` 及 Chromium 後，可用測試資料重播。範例 JSON 收錄五則虛構消息，預覽毋須憑證。
 
@@ -60,7 +113,7 @@ docker run --rm --init --ipc=host --network none \
   feedroom-cards:preview preview --candidates /fixtures/cards.json --cards-dir /output/cards-docker
 ```
 
-### 每週 AI 摘要
+### 每週 AI 摘要的預覽及發佈
 
 `weekly-preview` 以香港時間週一 00:00 至指定截稿時間試排選題。SQLite 紀錄中，實際在期內發佈的日更可以納入，原文早於本週亦可。週報最多三則，其中最多一則可從本週發佈的原文補選。只有日期的來源按香港日曆日比較。缺少 Threads 發佈時間的舊紀錄視為時間未確認。Hacker News 提交時間及 TLDR、DAIR.AI 的週刊日期均無法確認原文日期。
 
