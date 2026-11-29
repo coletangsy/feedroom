@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Removed the Sunday weekly digest, including `weekly-preview`, `weekly-publish`, the weekly card layout, and the collector's week window. Daily cards stay.
+
 ## [v00004] - 2026-11-29
 
 ### Changed

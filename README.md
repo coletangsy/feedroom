@@ -1,6 +1,6 @@
 # Feedroom
 
-Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵語發佈到 Threads。三種帖文共用 `AI Threads` 主題標籤。 [AI Threads 主題](https://www.threads.com/search/?q=aithreads&serp_type=tags&hl=zh-hk) · [Threads 主題標籤](https://developers.facebook.com/documentation/threads/posts#topic-tags)
+Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵語發佈到 Threads。兩種帖文共用 `AI Threads` 主題標籤。 [AI Threads 主題](https://www.threads.com/search/?q=aithreads&serp_type=tags&hl=zh-hk) · [Threads 主題標籤](https://developers.facebook.com/documentation/threads/posts#topic-tags)
 
 ## Threads 帖文與範例
 
@@ -8,7 +8,6 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 | --- | --- | --- |
 | [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
 | [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文、一至兩句粵語摘要同原文連結 |
-| [每週 AI 摘要](#每週-ai-摘要) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡，附原文連結 |
 
 ### 每日 AI 摘要
 
@@ -44,31 +43,9 @@ https://arxiv.org/abs/2609.11115
 
 [Benchmark Radar 原文](https://arxiv.org/abs/2609.11115)
 
-### 每週 AI 摘要
-
-週報取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。帖文附涵蓋日期及各則原文連結。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年 11 月 16–22 日的預覽，包含三則消息、六張圖卡。
-
-```text
-2026-11-22
-每週 AI 摘要｜11/16–11/22（香港時間）
-• AWS 推出分散式 KV 快取代理技能助減成本
-https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill
-• AWS 正式推出 Amazon Textract Insights
-https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents
-• Google 在 Gemini API 預覽推出 Tool Retrieval
-https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval
-```
-
-[分散式 KV 快取原文](https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill/) · [Textract Insights 原文](https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents/) · [Tool Retrieval 原文](https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval/)
-
-兩張 Textract Insights 圖卡共用標題，摘要各自聚焦於推出內容及使用方法。
-
-1. AWS 宣布 Amazon Textract Insights 正式可用，用戶可用自然語言描述所需欄位，提交文件或混合文件包。系統會回傳附信心分數及頁面級根據的結構化結果，毋須訓練模型。
-2. 每份藍圖以 JSON Schema 定義欄位，可選公共藍圖或自訂；提交 S3 內最多 3,000 頁單一檔案並開啟拆分。系統會把混合文件包拆成子文件、配對藍圖並以 StartDocumentInsights 非同步擷取，每個值傳回頁面及座標根據。
-
 ## 架構
 
-![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、週報、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
+![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
 
 本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。 [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
 
@@ -112,21 +89,6 @@ docker run --rm --init --ipc=host --network none \
   --mount "type=bind,source=$PWD/build,target=/output" \
   feedroom-cards:preview preview --candidates /fixtures/cards.json --cards-dir /output/cards-docker
 ```
-
-### 每週 AI 摘要的預覽及發佈
-
-`weekly-preview` 以香港時間週一 00:00 至指定截稿時間試排選題。SQLite 紀錄中，實際在期內發佈的日更可以納入，原文早於本週亦可。週報最多三則，其中最多一則可從本週發佈的原文補選。只有日期的來源按香港日曆日比較。缺少 Threads 發佈時間的舊紀錄視為時間未確認。Hacker News 提交時間及 TLDR、DAIR.AI 的週刊日期均無法確認原文日期。
-
-每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文包含涵蓋日期與原文網址，並在 500 字元內按重要性保留可容納的故事。
-
-設定 `OPENROUTER_API_KEY`、`OPENROUTER_MODEL` 及 `THREADS_ACCOUNT_ID` 後，可用下列指令生成草稿。`--daily-journal` 可指定現有 SQLite 紀錄，CLI 以唯讀模式開啟。加上 `--candidates` 可重播既有的 `feedroom collect` JSON，並補讀清單缺少的已發佈日更原文。需要圖卡時提供新的 `--cards-dir`。
-
-```sh
-feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
-  --daily-journal state/threads.sqlite3 --cards-dir build/weekly-2026-11-22
-```
-
-週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預定時段及預設截稿均為週日 18:00 HKT。現行 Mac 排程已備妥週報設定，待下午論文摘要驗收後啟用。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。空週會跳過。
 
 ### 用 R2 發佈圖卡
 
@@ -181,17 +143,14 @@ Mac 星期一至六 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publis
 | --- | --- | --- |
 | 每日 09:30 | `feedroom-cards publish --with-cards` | `local.feedroom.publish` 已載入 |
 | 星期一至六 15:00 | `feedroom-cards paper-publish` | `local.feedroom.paper` 已載入 |
-| 週日 18:00 | `feedroom-cards weekly-publish` | 設定已備妥，待 [#24](https://github.com/coletangsy/feedroom/issues/24) 驗收後載入 |
 
-論文排程的 `StartCalendarInterval` 用 `Weekday` 1–6。LaunchAgent 執行前亦會核對香港日期，避免 Mac 在星期日喚醒時補跑錯過的論文摘要。
+論文排程的 `StartCalendarInterval` 用 `Weekday` 1–6。LaunchAgent 執行前亦會核對香港日期，避免 Mac 在星期日喚醒時補跑錯過的論文摘要。若主機已載入週日 18:00 的 `weekly-publish`，停用該任務。
 
-在其他主機使用 cron 時，把以下 UTC 範例的路徑換成實際 checkout 和 Docker 路徑。啟用週報時，如仍有 Sunday Notes 觸發器，先停用該觸發器。
+在其他主機使用 cron 時，把以下 UTC 範例的路徑換成實際 checkout 和 Docker 路徑。
 
 ```cron
 30 1 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards publish --with-cards
 0 7 * * 1-6 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
-# 啟用週報後加入以下排程。
-# 0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards weekly-publish
 ```
 
 Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳戶的 `/data/reading-<帳戶 ID>.json`。每個帳戶在同一香港日期及時段最多發佈一次。搬遷主機前先備份 volume，切換排程前先處理未確認的發佈，並確認新環境讀到同一份歷史。每個帳戶的每個時段只啟用一個觸發器。
@@ -205,7 +164,7 @@ Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳�
 
 ### 本機 Docker 映像政策
 
-更新前用 `launchctl print "gui/$(id -u)/local.feedroom.publish"` 和 `launchctl print "gui/$(id -u)/local.feedroom.paper"` 核對 Mac 已載入的每日及論文任務。如果已啟用週報，一併核對其 LaunchAgent。待工作結束後再切換映像。若另有時段排程使用 `feedroom` 服務，按實際 Compose 設定更新它的 `runtime` target，並用 `--help` 驗證該服務。
+更新前用 `launchctl print "gui/$(id -u)/local.feedroom.publish"` 和 `launchctl print "gui/$(id -u)/local.feedroom.paper"` 核對 Mac 已載入的每日及論文任務。若已載入週報 LaunchAgent，先停用它。待工作結束後再切換映像。若另有時段排程使用 `feedroom` 服務，按實際 Compose 設定更新它的 `runtime` target，並用 `--help` 驗證該服務。
 
 排程主機在 `.env` 使用明確的版本，例如 `FEEDROOM_CARDS_IMAGE=feedroom-cards:v00001`。未設定這項變數時，Compose 會繼續使用以 project 命名的映像。從舊版遷移時，可沿用現有映像，待正式版本通過驗證再設定 `.env`。
 

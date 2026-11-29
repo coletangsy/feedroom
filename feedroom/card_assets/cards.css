@@ -33,11 +33,6 @@ body {
   background: var(--paper);
 }
 
-.card[data-edition="weekly"] {
-  --paper: #e7ebdf;
-  --quiet-ink: #3e4b40;
-}
-
 .brand {
   display: flex;
   align-items: flex-start;
@@ -112,12 +107,6 @@ body {
   object-fit: contain;
 }
 
-.card[data-edition="weekly"] .brand-mark {
-  /* Lift the logo's ivory background to white so it blends into the paper. */
-  filter: brightness(1.18);
-  mix-blend-mode: multiply;
-}
-
 .story {
   display: flex;
   min-height: 0;
@@ -127,11 +116,6 @@ body {
   gap: 43px;
   padding-block: 50px;
   overflow: hidden;
-}
-
-.card[data-edition="weekly"] .story {
-  justify-content: flex-start;
-  padding-block-start: 150px;
 }
 
 .headline,
