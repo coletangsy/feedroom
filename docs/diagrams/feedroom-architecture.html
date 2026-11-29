@@ -66,7 +66,7 @@
   <svg class="diagram" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 928"
        role="img" aria-labelledby="feedroom-title feedroom-desc">
     <title id="feedroom-title">Feedroom 內容生產與發佈架構</title>
-    <desc id="feedroom-desc">本機 Mac 的 LaunchAgent 透過 Docker Compose 執行每日摘要和下午論文。週日週報設定已備妥。Feedroom 依公開來源、閱讀快照及發佈紀錄選題，驗證 OpenRouter 粵語稿，再預覽或發佈到 Threads。SQLite 保存發佈狀態，Cloudflare R2 提供具有效期限的圖卡網址。</desc>
+    <desc id="feedroom-desc">本機 Mac 的 LaunchAgent 透過 Docker Compose 執行每日摘要和星期一至六的下午論文。週日週報設定已備妥。Feedroom 依公開來源、閱讀快照及發佈紀錄選題，驗證 OpenRouter 粵語稿，再預覽或發佈到 Threads。SQLite 保存發佈狀態，Cloudflare R2 提供具有效期限的圖卡網址。</desc>
     <defs>
       <marker id="arrow-main" viewBox="0 0 10 10" refX="9" refY="5"
               markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -124,7 +124,7 @@
 
     <g data-node>
       <rect data-node-box class="card service" x="606" y="215" width="254" height="139" rx="9"/>
-      <text class="window" x="628" y="243">每日 15:00 · 已載入</text>
+      <text class="window" x="628" y="243">星期一至六 15:00 · 已載入</text>
       <text class="node-title" x="628" y="276">今日讀一篇</text>
       <text class="mono" x="628" y="307">paper-publish</text>
       <text class="body" x="628" y="332">快照優先，讀取 arXiv 摘要</text>

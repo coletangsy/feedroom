@@ -118,7 +118,7 @@ docker compose --env-file .env build feedroom
 docker compose --env-file .env run --rm feedroom paper-preview
 ```
 
-Mac 的 15:00 HKT 排程透過 Compose 執行 `feedroom-cards paper-publish`，與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。
+Mac 星期一至六 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publish`，與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。
 
 ### 主機排程與發佈紀錄
 
@@ -127,14 +127,16 @@ Mac 的 15:00 HKT 排程透過 Compose 執行 `feedroom-cards paper-publish`，�
 | 香港時間 | Compose 服務及指令 | 截至 v00003 的 Mac 排程 |
 | --- | --- | --- |
 | 每日 09:30 | `feedroom-cards publish --with-cards` | `local.feedroom.publish` 已載入 |
-| 每日 15:00 | `feedroom-cards paper-publish` | `local.feedroom.paper` 已載入 |
+| 星期一至六 15:00 | `feedroom-cards paper-publish` | `local.feedroom.paper` 已載入 |
 | 週日 18:00 | `feedroom-cards weekly-publish` | 設定已備妥，待 [#24](https://github.com/coletangsy/feedroom/issues/24) 驗收後載入 |
+
+論文排程的 `StartCalendarInterval` 用 `Weekday` 1–6。LaunchAgent 執行前亦會核對香港日期，避免 Mac 在星期日喚醒時補跑錯過的論文摘要。
 
 在其他主機使用 cron 時，把以下 UTC 範例的路徑換成實際 checkout 和 Docker 路徑。啟用週報時，如仍有 Sunday Notes 觸發器，先停用該觸發器。
 
 ```cron
 30 1 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards publish --with-cards
-0 7 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
+0 7 * * 1-6 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
 # 啟用週報後加入以下排程。
 # 0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards weekly-publish
 ```

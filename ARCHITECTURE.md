@@ -15,7 +15,7 @@ As of v00003 (2026-11-29), the Mac uses Docker Desktop's `desktop-linux` context
 | Hong Kong time | Compose service and command | Mac LaunchAgent |
 | --- | --- | --- |
 | Daily 09:30 | `feedroom-cards publish --with-cards` | Loaded as `local.feedroom.publish` |
-| Daily 15:00 | `feedroom-cards paper-publish` | Loaded as `local.feedroom.paper` |
+| Monday–Saturday 15:00 | `feedroom-cards paper-publish` | Loaded as `local.feedroom.paper` |
 | Sunday 18:00 | `feedroom-cards weekly-publish` | Staged pending afternoon-paper acceptance |
 
 The Mac keeps its publication journal in SQLite and uses Cloudflare R2 for private card media. The optional Workers and Containers deployment is defined in `cloudflare.config.ts` and `deployment/cloudflare.mjs`. The checked Cloudflare account had no `feedroom-daily` Worker. The optional Worker defaults to preview and supports daily text publication with a separate R2 journal in publish mode. See the [Cloudflare setup](README.md#選用的-cloudflare-workerscontainers) for build and migration details.
@@ -65,7 +65,7 @@ When `publish` collects the daily digest, it atomically replaces an account-spec
 
 The paper selector checks arXiv abstracts in shortlist order. A fresh collection can retry an abstract that was unavailable when checking the morning snapshot. The writer receives the title and bounded original abstract, validates a one- or two-sentence Cantonese summary and checks that the Hong Kong date, section label, title, summary and original URL fit within 500 characters. If both drafting attempts fail validation, selection continues with the next paper. `paper-preview` and `paper-publish` share this selection, which skips papers without an arXiv link and produces no post when no draft qualifies. `paper-publish` verifies the account and shares the daily publisher's conditional claims and recovery.
 
-Bare date keys retain their daily meaning in both SQLite and R2. Non-daily posts use `<HK date>:<slot>`, with `paper` for the afternoon post and `weekly` for the Sunday digest. Paper preview reads the configured account journal without writing, and shares the publisher's exclusion rules. The account journal supplies paper deduplication across slots. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account. The current slot can proceed once another slot's container is confirmed published or terminally failed and the journal has been updated. The Compose host schedules `paper-publish` at 15:00 HKT.
+Bare date keys retain their daily meaning in both SQLite and R2. Non-daily posts use `<HK date>:<slot>`, with `paper` for the afternoon post and `weekly` for the Sunday digest. Paper preview reads the configured account journal without writing, and shares the publisher's exclusion rules. The account journal supplies paper deduplication across slots. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account. The current slot can proceed once another slot's container is confirmed published or terminally failed and the journal has been updated. The Mac schedules `paper-publish` at 15:00 HKT Monday through Saturday. Its LaunchAgent checks the Hong Kong weekday before starting Compose so a missed run resumed on a Sunday exits before publishing.
 
 ## Weekly digest
 
