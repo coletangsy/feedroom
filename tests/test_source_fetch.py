@@ -9,7 +9,7 @@ from feedroom.http import (
     PublicHTTPSConnection,
     PublicHTTPSHandler,
     SameHostRedirect,
-    public_connect_address,
+    public_connect_addresses,
     require_https_url,
 )
 
@@ -44,13 +44,13 @@ class SourceUrlTests(unittest.TestCase):
             with self.subTest(ip=ip):
                 with patch("feedroom.http.socket.getaddrinfo") as resolve:
                     with self.assertRaises(OSError) as raised:
-                        public_connect_address(ip)
+                        public_connect_addresses(ip)
                 resolve.assert_not_called()
                 self.assertNotIn(ip, str(raised.exception))
 
         with patch("feedroom.http.socket.getaddrinfo", return_value=_address("1.1.1.1") + _address("10.0.0.1")):
             with self.assertRaises(OSError):
-                public_connect_address("blog.google")
+                public_connect_addresses("blog.google")
 
     def test_resolution_failure_does_not_echo_the_host(self):
         def fail(*_args, **_kwargs):
@@ -58,12 +58,13 @@ class SourceUrlTests(unittest.TestCase):
 
         with patch("feedroom.http.socket.getaddrinfo", side_effect=fail):
             with self.assertRaises(OSError) as raised:
-                public_connect_address("metadata.internal")
+                public_connect_addresses("metadata.internal")
         self.assertNotIn("metadata.internal", str(raised.exception))
 
-    def test_public_resolution_returns_the_address(self):
-        with patch("feedroom.http.socket.getaddrinfo", return_value=_address("1.1.1.1")):
-            self.assertEqual(public_connect_address("blog.google"), "1.1.1.1")
+    def test_public_resolution_keeps_every_global_address_in_order(self):
+        infos = _address("2001:4860:4860::8888") + _address("1.1.1.1")
+        with patch("feedroom.http.socket.getaddrinfo", return_value=infos):
+            self.assertEqual(public_connect_addresses("blog.google"), ("2001:4860:4860::8888", "1.1.1.1"))
 
 
 class RedirectTests(unittest.TestCase):
@@ -145,3 +146,46 @@ class FetchOpenerTests(unittest.TestCase):
         self.assertEqual(create.call_args.args[0][0], "1.1.1.1")
         self.assertEqual(wrap.call_args.kwargs["server_hostname"], "blog.google")
         self.assertIs(connection.sock, wrapped)
+
+    def test_direct_connect_tries_later_public_addresses(self):
+        connection = PublicHTTPSConnection("blog.google", 443, timeout=5)
+        sock = Mock()
+        attempted = []
+
+        def create(address, timeout, source_address):
+            attempted.append(address[0])
+            if address[0] == "2001:4860:4860::8888":
+                raise OSError("network unreachable")
+            return sock
+
+        infos = _address("2001:4860:4860::8888") + _address("1.1.1.1")
+        with (
+            patch("feedroom.http.socket.getaddrinfo", return_value=infos),
+            patch.object(connection, "_create_connection", side_effect=create),
+            patch.object(connection._context, "wrap_socket", return_value=Mock()) as wrap,
+        ):
+            connection.connect()
+        self.assertEqual(attempted, ["2001:4860:4860::8888", "1.1.1.1"])
+        self.assertEqual(wrap.call_args.kwargs["server_hostname"], "blog.google")
+
+    def test_proxy_tunnel_uses_vetted_addresses_and_keeps_the_tls_name(self):
+        connection = PublicHTTPSConnection("proxy.internal", 443, timeout=5)
+        connection.set_tunnel("blog.google", 443)
+        attempted = []
+
+        def tunnel_connect(self):
+            attempted.append(self._tunnel_host)
+            if self._tunnel_host == "2001:4860:4860::8888":
+                raise OSError("proxy unreachable")
+            self.sock = Mock()
+
+        infos = _address("2001:4860:4860::8888") + _address("1.1.1.1")
+        with (
+            patch("feedroom.http.socket.getaddrinfo", return_value=infos),
+            patch("feedroom.http.client.HTTPConnection.connect", tunnel_connect),
+            patch.object(connection._context, "wrap_socket", return_value=Mock()) as wrap,
+        ):
+            connection.connect()
+        self.assertEqual(attempted, ["2001:4860:4860::8888", "1.1.1.1"])
+        self.assertEqual(connection._tunnel_host, "blog.google")
+        self.assertEqual(wrap.call_args.kwargs["server_hostname"], "blog.google")

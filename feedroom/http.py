@@ -33,8 +33,8 @@ def require_https_url(url: str) -> None:
     _https_parts(url)
 
 
-def public_connect_address(host: str) -> str:
-    """Return one global address for a source host.
+def public_connect_addresses(host: str) -> tuple[str, ...]:
+    """Return every global address for a source host, in resolver order.
 
     Every resolved address must be global. A name that also points at a
     private, loopback, or link-local address is refused.
@@ -62,7 +62,7 @@ def public_connect_address(host: str) -> str:
                 raise OSError(_REFUSED) from None
     if not addresses or any(not address.is_global for address in addresses):
         raise OSError(_REFUSED)
-    return str(addresses[0])
+    return tuple(str(address) for address in addresses)
 
 
 class SameHostRedirect(HTTPRedirectHandler):
@@ -77,7 +77,7 @@ class SameHostRedirect(HTTPRedirectHandler):
             raise OSError(_REFUSED) from None
         if target.hostname != origin.hostname or (target.port or 443) != (origin.port or 443):
             raise OSError(_REFUSED)
-        public_connect_address(target.hostname)
+        public_connect_addresses(target.hostname)
         return super().redirect_request(req, fp, code, msg, headers, absolute)
 
 
@@ -85,20 +85,55 @@ class PublicHTTPSConnection(client.HTTPSConnection):
     """Connect to a vetted global address and keep the original name for TLS."""
 
     def connect(self):
-        destination = self._tunnel_host or self.host
-        address = public_connect_address(destination)
-        if self._tunnel_host:
-            client.HTTPConnection.connect(self)
-        else:
-            sys.audit("http.client.connect", self, self.host, self.port)
-            self.sock = self._create_connection((address, self.port), self.timeout, self.source_address)
+        hostname = self._tunnel_host or self.host
+        tunneled = self._tunnel_host is not None
+        addresses = public_connect_addresses(hostname)
+        try:
+            if tunneled:
+                self._open_tunnel(addresses)
+            else:
+                self._open_direct(addresses)
+        finally:
+            if tunneled:
+                self._tunnel_host = hostname
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=hostname)
+
+    def _open_direct(self, addresses: tuple[str, ...]) -> None:
+        sys.audit("http.client.connect", self, self.host, self.port)
+        last_error = None
+        for address in addresses:
             try:
-                self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.sock = self._create_connection((address, self.port), self.timeout, self.source_address)
+                break
             except OSError as error:
-                if error.errno != errno.ENOPROTOOPT:
-                    raise
-        server_hostname = self._tunnel_host or self.host
-        self.sock = self._context.wrap_socket(self.sock, server_hostname=server_hostname)
+                last_error = error
+                self._close_socket()
+        else:
+            raise last_error
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError as error:
+            if error.errno != errno.ENOPROTOOPT:
+                raise
+
+    def _open_tunnel(self, addresses: tuple[str, ...]) -> None:
+        """Ask the proxy to connect to a vetted address, not to resolve the name again."""
+
+        last_error = None
+        for address in addresses:
+            self._tunnel_host = address
+            try:
+                client.HTTPConnection.connect(self)
+                return
+            except OSError as error:
+                last_error = error
+                self._close_socket()
+        raise last_error
+
+    def _close_socket(self) -> None:
+        sock, self.sock = self.sock, None
+        if sock is not None:
+            sock.close()
 
 
 class PublicHTTPSHandler(HTTPSHandler):
