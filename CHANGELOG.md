@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Removed the Anthropic and Uber HTML page parsers. Other RSS feeds stay.
+- Removed the optional Cloudflare scheduler, its `cf build` image, and the R2 publishing journal. The publishing history stays in SQLite, and card uploads still use `FEEDROOM_MEDIA_R2_*`.
+- Removed the manual 14-day seen file, `scripts/ai_news_collect.py`, and the `--state` and `--mark-seen` options. The scheduled Docker command is unchanged.
+
 ## [v00004] - 2026-11-29
 
 ### Changed

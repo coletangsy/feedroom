@@ -15,7 +15,7 @@ import sys
 from .briefing import HKT, CardDraft, Draft, select_draft
 from .card_render import render_cards
 from .collector import add_arguments, collect, collect_from_args, parse_date
-from .journal import JournalError, LocalJournal, R2Journal
+from .journal import JournalError, LocalJournal
 from .media import MediaError, R2Media
 from .paper import load_reading, save_reading, select_paper
 from .publishing import deliver, used_story_keys
@@ -52,16 +52,11 @@ def r2_client(prefix: str):
 
 
 def open_journal(account_id: str):
-    if not os.environ.get("FEEDROOM_R2_BUCKET"):
-        return LocalJournal(Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3")), account_id)
-    return R2Journal(r2_client("FEEDROOM_R2"), required_env("FEEDROOM_R2_BUCKET"), account_id)
+    return LocalJournal(Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3")), account_id)
 
 
 def open_media() -> R2Media:
-    bucket = required_env("FEEDROOM_MEDIA_R2_BUCKET")
-    if bucket == os.environ.get("FEEDROOM_R2_BUCKET", "").strip():
-        raise ValueError("Use a separate R2 bucket for media and the publishing journal.")
-    return R2Media(r2_client("FEEDROOM_MEDIA_R2"), bucket)
+    return R2Media(r2_client("FEEDROOM_MEDIA_R2"), required_env("FEEDROOM_MEDIA_R2_BUCKET"))
 
 
 def preview_output(result: dict, draft: Draft | None, cards_dir: Path | None, *, weekly: bool = False) -> dict:
@@ -79,7 +74,7 @@ def weekly_input(posts: dict, start: datetime, cutoff: datetime, *, candidates: 
     else:
         hours = ceil((cutoff - start).total_seconds() / 3600)
         keys, _ = daily_story_references(posts, start, cutoff)
-        result = collect(None, hours, 150, reading_lookback_days=7, include_aggregators=False, as_of=cutoff,
+        result = collect(hours, 150, reading_lookback_days=7, include_aggregators=False, as_of=cutoff,
                          week_start=start, daily_keys=keys)
     groups = weekly_groups(result["candidates"], posts, start, cutoff, listed_daily_links=result.get("listed_daily_links"))
     return {**result, "groups": groups}
@@ -115,19 +110,15 @@ def paper_input(now: datetime, account: str, used: set[str], provided: dict | No
     cached = provided
     if cached is None and account:
         cached = load_reading(reading_path(account), now)
-    return select_paper(cached, lambda ids: collect(None, 0, 8, as_of=now, published_ids=ids, reading_only=True),
+    return select_paper(cached, lambda ids: collect(0, 8, as_of=now, published_ids=ids, reading_only=True),
                         used, day=now.astimezone(HKT).date().isoformat(), provided=provided is not None)
 
 
 def paper_preview_history(account: str) -> dict:
     if not account:
         return {}
-    account = threads_id(account)
-    if os.environ.get("FEEDROOM_R2_BUCKET"):
-        posts, _ = open_journal(account).read()
-        return posts
-    path = Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3"))
-    return daily_posts(path, account) if path.is_file() else {}
+    posts, _ = open_journal(threads_id(account)).read()
+    return posts
 
 
 def main(argv: list[str] | None = None) -> int:

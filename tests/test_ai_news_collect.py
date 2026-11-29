@@ -1,8 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from http.client import IncompleteRead
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -14,9 +12,7 @@ from feedroom.collector import (
     fetch as fetch_source,
     hn_entries,
     item_id,
-    load_state,
     paper_candidates,
-    save_seen,
     score_item,
     score_reading_item,
     tldr_entries,
@@ -124,9 +120,8 @@ class NewsCollectorTests(unittest.TestCase):
                  "publishedAt": (now - timedelta(days=3)).isoformat(), "upvotes": 112}
         rows = [paper, {**paper, "id": "2609.12346", "upvotes": 99},
                 {**paper, "id": "2609.12347", "publishedAt": (now + timedelta(days=1)).isoformat()}]
-        with TemporaryDirectory() as directory:
-            with patch("feedroom.collector.feed_entries", side_effect=feed_entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.fetch", return_value=json.dumps([{"paper": row} for row in rows]).encode()):
-                result = collect(Path(directory) / "seen.json", lookback_hours=36, max_items=10, reading_lookback_days=30, as_of=now)
+        with patch("feedroom.collector.feed_entries", side_effect=feed_entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.fetch", return_value=json.dumps([{"paper": row} for row in rows]).encode()):
+            result = collect(lookback_hours=36, max_items=10, reading_lookback_days=30, as_of=now)
 
         self.assertEqual([item["section"] for item in result["candidates"]], ["latest", "reading"])
         self.assertEqual(result["candidates"][1]["url"], "https://arxiv.org/abs/2609.12345")
@@ -146,19 +141,10 @@ class NewsCollectorTests(unittest.TestCase):
     def test_malformed_story_url_does_not_stop_collection(self):
         entry = {"title": "AI model release", "url": "https://example.com/release", "summary": "A new API model release.", "published_at": datetime.now(UTC).isoformat()}
         entries = [{**entry, "url": "https://[invalid.example/story"}, entry]
-        with TemporaryDirectory() as directory:
-            with patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
-                result = collect(Path(directory) / "seen.json", 36, 40)
+        with patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
+            result = collect(36, 40)
 
         self.assertEqual([item["url"] for item in result["candidates"]], [entry["url"]])
-
-    def test_seen_state_expires_after_two_weeks(self):
-        now = datetime.now(UTC)
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "seen.json"
-            save_seen(path, ["current"], now)
-            path.write_text('{"items": [{"id": "old", "seen_at": "2000-01-01T00:00:00Z"}, {"id": "current", "seen_at": "' + now.isoformat().replace("+00:00", "Z") + '"}]}')
-            self.assertEqual(load_state(path, now + timedelta(days=1)), {"current"})
 
     def test_overlapping_sources_deduplicate_exact_article_with_different_titles(self):
         published = datetime.now(UTC).isoformat()
@@ -166,9 +152,8 @@ class NewsCollectorTests(unittest.TestCase):
             {"title": "AI research report", "url": "https://example.com/study?utm_source=google", "summary": "Research findings.", "published_at": published},
             {"title": "New AI research findings", "url": "https://example.com/study/", "summary": "Research findings.", "published_at": published},
         ]
-        with TemporaryDirectory() as directory:
-            with patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
-                result = collect(Path(directory) / "seen.json", 36, 40)
+        with patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
+            result = collect(36, 40)
         self.assertEqual(len(result["candidates"]), 1)
 
     def test_technical_reading_accepts_data_engineering_but_not_company_news(self):
@@ -193,9 +178,8 @@ class NewsCollectorTests(unittest.TestCase):
         # treating the date as midnight would drop the announcement entirely.
         dates = ("2026-09-04", "2026-09-03", "2026-09-04T00:00:00Z", "2026-09-04T13:00:00Z")
         entries = [{"title": f"Claude announcement {index}", "url": f"https://example.com/{index}", "summary": "Claude is available.", "published_at": value} for index, value in enumerate(dates)]
-        with TemporaryDirectory() as directory:
-            with patch("feedroom.collector.datetime", MorningRun), patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
-                result = collect(Path(directory) / "seen.json", 36, 40)
+        with patch("feedroom.collector.datetime", MorningRun), patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
+            result = collect(36, 40)
         self.assertEqual({item["published_at"] for item in result["candidates"]}, {"2026-09-04", "2026-09-04T13:00:00Z"})
         self.assertTrue(all(item["section"] == "latest" for item in result["candidates"]))
 
@@ -221,14 +205,12 @@ class DairPapersTests(unittest.TestCase):
 
     def collect_papers(self, fetch, *, days=90, published_ids=frozenset()):
         with (
-            TemporaryDirectory() as directory,
             patch.multiple("feedroom.collector", FEEDS=(), GITHUB_RELEASES=()),
             patch("feedroom.collector.tldr_entries", return_value=[]),
             patch("feedroom.collector.hn_entries", return_value=[]),
             patch("feedroom.collector.fetch", side_effect=fetch),
         ):
-            return collect(Path(directory) / "seen.json", 36, 40, days, as_of=self.now,
-                           published_ids=published_ids)
+            return collect(36, 40, days, as_of=self.now, published_ids=published_ids)
 
     def test_curated_papers_use_completed_week_and_canonical_urls(self):
         def fetch(url, *, follow_redirects=False):
