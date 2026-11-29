@@ -14,7 +14,7 @@ import sys
 from .briefing import CardDraft, Draft, select_draft
 from .card_render import render_cards
 from .collector import add_arguments, collect_from_args
-from .journal import JournalError, LocalJournal, R2Journal
+from .journal import JournalError, LocalJournal
 from .media import MediaError, R2Media
 from .publishing import deliver
 from .threads import Threads, ThreadsError
@@ -48,16 +48,11 @@ def r2_client(prefix: str):
 
 
 def open_journal(account_id: str):
-    if not os.environ.get("FEEDROOM_R2_BUCKET"):
-        return LocalJournal(Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3")), account_id)
-    return R2Journal(r2_client("FEEDROOM_R2"), required_env("FEEDROOM_R2_BUCKET"), account_id)
+    return LocalJournal(Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3")), account_id)
 
 
 def open_media() -> R2Media:
-    bucket = required_env("FEEDROOM_MEDIA_R2_BUCKET")
-    if bucket == os.environ.get("FEEDROOM_R2_BUCKET", "").strip():
-        raise ValueError("Use a separate R2 bucket for media and the publishing journal.")
-    return R2Media(r2_client("FEEDROOM_MEDIA_R2"), bucket)
+    return R2Media(r2_client("FEEDROOM_MEDIA_R2"), required_env("FEEDROOM_MEDIA_R2_BUCKET"))
 
 
 def preview_output(result: dict, draft: Draft | None, cards_dir: Path | None) -> dict:

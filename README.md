@@ -211,22 +211,11 @@ python -m pip install '.[r2]'
 feedroom collect > /tmp/feedroom-candidates.json
 feedroom preview --candidates /tmp/feedroom-candidates.json
 python -m unittest discover -s tests -v
-node --test tests/cloudflare.test.mjs
 ```
 
 原有 `python3 scripts/ai_news_collect.py` 仍可用於手動收集。其 `--mark-seen` 管理獨立的 14 日已讀紀錄。
 
-## 選用的 Cloudflare Workers／Containers
-
-現行排程由本機 Mac 執行，Cloudflare R2 提供圖卡儲存。Repo 保留選用的 Workers／Containers 設定。截至 v00003（2026-11-29），已核對的 Cloudflare 帳戶沒有 `feedroom-daily` Worker。
-
-選用設定 `cloudflare.config.ts` 使用 Dockerfile 的 `runtime` target。若部署，Cron Trigger 會在每日 08:00 HKT 執行 `preview`。部署需 Cloudflare Workers Paid、Docker 和 Node.js 24.22 或同系列更新版本。用 `npm ci` 安裝指定的 CLI，再執行 `npx cf build` 檢查建置。 [Cloudflare CLI](https://developers.cloudflare.com/cf/projects/) · [Cloudflare 排程容器](https://developers.cloudflare.com/containers/examples/cron/)
-
-`npx cf build` 只在本機建置，Docker 標籤格式為 `cloudflare-build/…/feedroom-daily-base:…`。驗證完成後，可移除確定未被容器使用的建置映像。若已移除建置輸出引用的映像，執行 `npx cf deploy --prebuilt` 前須重新建置。
-
-如日後切換到 Cloudflare，每日純文字發佈需另備私人 R2 發佈紀錄 bucket，以及只限該 bucket 的 Object Read & Write 憑證。在 Worker Settings → Variables and Secrets 設定兩項 OpenRouter 變數、兩項 Threads 變數及 `FEEDROOM_R2_ACCOUNT_ID`、`FEEDROOM_R2_BUCKET`、`FEEDROOM_R2_ACCESS_KEY_ID`、`FEEDROOM_R2_SECRET_ACCESS_KEY`，再執行 `npx cf deploy --mode publish`。發佈歷史會保存於 `threads/<Threads account ID>.json`，跨容器休眠保留。 [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [R2 憑證](https://developers.cloudflare.com/r2/api/tokens/) · [Cloudflare 部署模式](https://developers.cloudflare.com/cf/projects/)
-
-計劃日後切換 Cloudflare 時，可在本機首次正式發佈前把四項 R2 變數填入 `.env`，讓兩個環境沿用同一份紀錄。若本機已有 SQLite 歷史，先備份及遷移，再啟用新排程。
+發佈紀錄只寫入 SQLite。若現行環境的 `.env` 設有 `FEEDROOM_R2_BUCKET`，先用目前映像把該 R2 紀錄複製到 `/data/threads.sqlite3`，再啟用這個版本。圖卡仍使用 `FEEDROOM_MEDIA_R2_*`。
 
 ## 維護文件
 
