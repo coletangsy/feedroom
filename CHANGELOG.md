@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry unavailable arXiv abstracts after refreshing the afternoon reading shortlist and continue to the next paper when a grounded summary cannot fit.
+
 ## [v00002] - 2026-11-28
 
 ### Fixed

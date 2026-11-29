@@ -43,15 +43,16 @@ def load_reading(path: Path, now: datetime) -> dict | None:
     return None
 
 
-def select_paper(cached: dict | None, refresh, used: set[str], *, provided: bool = False) -> dict:
+def select_paper(cached: dict | None, refresh, used: set[str], *, day: str, provided: bool = False) -> dict:
     reader = ArticleReader(limit=16)
-    checked = set()
+    rejected = set()
     errors = []
 
     def find(result: dict, source: str) -> dict:
         if not isinstance(result["candidates"], list) or not isinstance(result["collection_errors"], list):
             raise ValueError("Expected candidate and collection error lists in collector JSON.")
         errors.extend(result["collection_errors"])
+        checked = set()
         for item in result["candidates"]:
             if not isinstance(item, dict) or item.get("section") != "reading":
                 continue
@@ -69,32 +70,35 @@ def select_paper(cached: dict | None, refresh, used: set[str], *, provided: bool
             if thread_length(f"YYYY-MM-DD\n今日讀一篇\n{title}\n\n{url}") > 498:
                 continue
             keys = story_keys(item)
-            if keys & used or url in checked:
+            paper_id = match[1]
+            if keys & used or paper_id in checked or paper_id in rejected:
                 continue
-            checked.add(url)
+            checked.add(paper_id)
             match = ABSTRACT.search(reader.page(url).decode("utf-8", errors="replace"))
             parser = TextExtractor()
             if match:
                 parser.feed(match[1])
                 parser.close()
             abstract = parser.text().removeprefix("Abstract:").strip()
-            if abstract:
-                return {"paper": (item, url, keys, URL_TEXT.sub("[link]", abstract[:5000])),
-                        "candidate_source": source, "collection_errors": errors}
-            errors.append({"source": url, "error": "No original paper abstract could be verified."})
-        return {"paper": None, "candidate_source": source, "collection_errors": errors}
+            if not abstract:
+                errors.append({"source": url, "error": "No original paper abstract could be verified."})
+                continue
+            draft = write_paper(item, keys, URL_TEXT.sub("[link]", abstract[:5000]), day=day)
+            if draft is not None:
+                return {"draft": draft, "candidate_source": source, "collection_errors": errors}
+            rejected.add(paper_id)
+            errors.append({"source": url, "error": "No validated paper summary could fit in the post."})
+        return {"draft": None, "candidate_source": source, "collection_errors": errors}
 
     if cached is not None:
         result = find(cached, "provided" if provided else "cached")
-        if result["paper"] or provided:
+        if result["draft"] or provided:
             return result
     return find(refresh(used), "fresh")
 
 
-def write_paper(result: dict, _used: set[str], *, day: str) -> Draft | None:
-    if result["paper"] is None:
-        return None
-    item, url, keys, abstract = result["paper"]
+def write_paper(item: dict, keys: set[str], abstract: str, *, day: str) -> Draft | None:
+    url = item["url"]
     prompt = files("feedroom").joinpath("prompts/paper.v1.md").read_text(encoding="utf-8")
     schema = {"type": "object", "additionalProperties": False, "required": ["summary"],
               "properties": {"summary": {"type": "string"}}}
@@ -116,4 +120,4 @@ def write_paper(result: dict, _used: set[str], *, day: str) -> Draft | None:
         lead_title_id = title_id(item["title"])
         return Draft(item["id"], lead_title_id, text, tuple(sorted(keys - {item["id"], lead_title_id})),
                      made_with_ai=True, source_url=url, source_urls=(url,))
-    raise EditorialError(f"Paper draft failed validation. {feedback}")
+    return None

@@ -11,7 +11,7 @@ from feedroom.briefing import select_draft, thread_length
 from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, DAIR_AI_PAPERS, candidate, collect
 from feedroom.journal import LocalJournal, R2Journal
-from feedroom.paper import load_reading, save_reading, select_paper, write_paper
+from feedroom.paper import load_reading, save_reading, select_paper
 from feedroom.publishing import deliver
 from feedroom.threads import Threads, ThreadsError
 
@@ -31,6 +31,10 @@ def paper(index=1, *, source=DAILY_PAPERS, version=""):
 
 def collection(*items, now=NOW, errors=()):
     return {"collected_at": now.isoformat(), "candidates": list(items), "collection_errors": list(errors)}
+
+
+def selected_draft(result, _used, *, day):
+    return result["draft"]
 
 
 class DailyPaperTests(TestCase):
@@ -105,23 +109,66 @@ class DailyPaperTests(TestCase):
               patch("feedroom.collector.tldr_entries") as tldr, patch("feedroom.collector.hn_entries") as hn,
               patch("feedroom.collector.paper_candidates", return_value=[used, unavailable]),
               patch("feedroom.collector.dair_entries", return_value=[curated]),
-              patch("feedroom.paper.ArticleReader.page", side_effect=[b"", ABSTRACT]) as page):
+              patch("feedroom.paper.ArticleReader.page", side_effect=[b"", b"", ABSTRACT]) as page,
+              patch("feedroom.paper.complete_json", return_value={"summary": SUMMARY})):
             result = select_paper(cache, lambda ids: collect(None, 0, 8, as_of=NOW, published_ids=ids,
-                                                           reading_only=True), {used["id"]})
+                                                           reading_only=True), {used["id"]}, day=DAY)
         self.assertEqual(result["candidate_source"], "fresh")
-        self.assertEqual(result["paper"][1], fresh["url"])
+        self.assertEqual(result["draft"].source_url, fresh["url"])
         self.assertEqual(result["collection_errors"][0]["source"], unavailable["url"])
-        self.assertEqual([call.args[0] for call in page.call_args_list], [unavailable["url"], fresh["url"]])
+        self.assertEqual([call.args[0] for call in page.call_args_list], [unavailable["url"], unavailable["url"], fresh["url"]])
         for source in (feeds, releases, tldr, hn):
             source.assert_not_called()
+
+    def test_refresh_retries_an_abstract_once_after_the_morning_snapshot(self):
+        original, duplicate = paper(), paper(version="v2")
+        cached = collection(original, duplicate)
+        refresh = Mock(return_value=collection(original, duplicate))
+        with (patch("feedroom.paper.ArticleReader.page", side_effect=[b"", ABSTRACT]) as page,
+              patch("feedroom.paper.complete_json", return_value={"summary": SUMMARY})):
+            result = select_paper(cached, refresh, set(), day=DAY)
+        refresh.assert_called_once_with(set())
+        self.assertEqual(result["candidate_source"], "fresh")
+        self.assertEqual(result["draft"].source_url, original["url"])
+        self.assertEqual([call.args[0] for call in page.call_args_list], [original["url"]] * 2)
+
+    def test_preview_and_publish_skip_the_first_paper_when_its_summary_cannot_fit(self):
+        long_title = candidate(DAILY_PAPERS, "Long paper title " + "x" * 421, paper()["url"], DAY,
+                               "Curator snippet.", 8, section="reading", upvotes=125)
+        available = paper(2)
+        path = self.root / "threads.sqlite3"
+        save_reading(self.root / "reading-11.json", collection(long_title, available))
+        threads = Mock(spec=Threads, account_id="11")
+        threads.create.return_value = "23"
+        threads.status.return_value = "FINISHED"
+        threads.publish.return_value = "33"
+        threads.publication_time.return_value = None
+        with (patch.dict("os.environ", {"THREADS_ACCOUNT_ID": "11", "THREADS_ACCESS_TOKEN": "synthetic",
+                                       "FEEDROOM_STATE_DB": str(path)}, clear=True),
+              patch("feedroom.cli.datetime") as clock,
+              patch("feedroom.cli.Threads", return_value=threads),
+              patch("feedroom.cli.collect") as refresh,
+              patch("feedroom.paper.ArticleReader.page", return_value=ABSTRACT),
+              patch("feedroom.paper.complete_json", return_value={"summary": SUMMARY}) as complete,
+              patch("feedroom.publishing.sleep"),
+              redirect_stdout(StringIO()) as output):
+            clock.now.return_value = NOW
+            self.assertEqual(main(["paper-preview"]), 0)
+            preview = json.loads(output.getvalue())
+            self.assertEqual(main(["paper-publish"]), 0)
+        self.assertEqual(preview["draft"]["source_url"], available["url"])
+        self.assertEqual(preview["collection_errors"][0]["source"], long_title["url"])
+        self.assertIn("Shorten", complete.call_args_list[1].args[2])
+        threads.create.assert_called_once_with(preview["draft"]["text"], topic_tag="AI Threads")
+        self.assertEqual(complete.call_count, 6)
+        refresh.assert_not_called()
 
     def test_writer_gets_only_original_abstract_and_revises_unsupported_claim(self):
         original = paper()
         with (patch("feedroom.paper.ArticleReader.page", return_value=ABSTRACT),
               patch("feedroom.paper.complete_json", side_effect=[{"summary": "研究報告提升咗99%。"},
                                                                  {"summary": SUMMARY}]) as complete):
-            result = select_paper(None, Mock(return_value=collection(original)), set())
-            draft = write_paper(result, set(), day=DAY)
+            draft = select_paper(None, Mock(return_value=collection(original)), set(), day=DAY)["draft"]
         payload = complete.call_args.args[1]
         self.assertNotIn("99", payload["abstract"])
         self.assertIn("figures", complete.call_args.args[2])
@@ -130,9 +177,10 @@ class DailyPaperTests(TestCase):
 
     def test_original_abstract_keeps_mathematical_comparisons(self):
         abstract = b'<blockquote class="abstract">Abstract: $x&lt;y$ and $a&gt;b$ hold.</blockquote>'
-        with patch("feedroom.paper.ArticleReader.page", return_value=abstract):
-            result = select_paper(collection(paper()), Mock(), set())
-        self.assertEqual(result["paper"][3], "$x<y$ and $a>b$ hold.")
+        with (patch("feedroom.paper.ArticleReader.page", return_value=abstract),
+              patch("feedroom.paper.complete_json", return_value={"summary": SUMMARY}) as complete):
+            select_paper(collection(paper()), Mock(), set(), day=DAY)
+        self.assertEqual(complete.call_args.args[1]["abstract"], "$x<y$ and $a>b$ hold.")
 
     def test_legacy_versioned_source_url_excludes_the_same_paper_with_a_different_title(self):
         original = paper()
@@ -145,7 +193,7 @@ class DailyPaperTests(TestCase):
         with (patch("feedroom.paper.ArticleReader.page", return_value=ABSTRACT) as page,
               patch("feedroom.paper.complete_json", side_effect=AssertionError("The published paper must be skipped"))):
             result = deliver(journal, threads, lambda used: select_paper(collection(original), Mock(return_value=collection()),
-                                                                        used), NOW, write=write_paper, slot="paper")
+                                                                        used, day=DAY), NOW, write=selected_draft, slot="paper")
         self.assertEqual(result["status"], "no_story")
         page.assert_not_called()
         threads.create.assert_not_called()
@@ -174,8 +222,8 @@ class DailyPaperTests(TestCase):
         threads = Mock(spec=Threads)
         with patch("feedroom.paper.ArticleReader.page", return_value=b"<div>Only a curator snippet</div>"):
             result = deliver(journal, threads, lambda used: select_paper(None, Mock(return_value=collection(
-                paper(), errors=[{"source": DAILY_PAPERS, "error": "timeout"}])), used), NOW,
-                write=write_paper, slot="paper")
+                paper(), errors=[{"source": DAILY_PAPERS, "error": "timeout"}])), used, day=DAY), NOW,
+                write=selected_draft, slot="paper")
         self.assertEqual(result["status"], "collection_incomplete")
         self.assertEqual(journal.read()[0], {})
         threads.create.assert_not_called()
