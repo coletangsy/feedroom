@@ -7,6 +7,7 @@
 - Removed the Sunday weekly digest, including `weekly-preview`, `weekly-publish`, the weekly card layout, and the collector's week window. Daily cards stay.
 - Removed the afternoon 「今日讀一篇」 post, its reading snapshot, and paper-only collection. The morning shortlist still includes Hugging Face and DAIR.AI papers.
 - Removed the Anthropic and Uber HTML page parsers. Other RSS feeds stay.
+- Removed the optional Cloudflare scheduler, its `cf build` image, and the R2 publishing journal. The publishing history stays in SQLite, and card uploads still use `FEEDROOM_MEDIA_R2_*`.
 
 ## [v00004] - 2026-11-29
 

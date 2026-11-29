@@ -22,12 +22,12 @@ As of v00003 (2026-11-29), the Mac uses Docker Desktop's `desktop-linux` context
 | --- | --- | --- |
 | Daily 09:30 | `feedroom-cards publish --with-cards` | Loaded as `local.feedroom.publish` |
 
-The Mac keeps its publication journal in SQLite and uses Cloudflare R2 for private card media. The optional Workers and Containers deployment is defined in `cloudflare.config.ts` and `deployment/cloudflare.mjs`. The checked Cloudflare account had no `feedroom-daily` Worker. The optional Worker defaults to preview and supports daily text publication with a separate R2 journal in publish mode. See the [Cloudflare setup](README.md#選用的-cloudflare-workerscontainers) for build and migration details.
+The Mac keeps its publication journal in SQLite at `/data/threads.sqlite3` and uses Cloudflare R2 for private card media.
 
 ## Data flow
 
 ```text
-RSS / official pages / lists / release feeds
+RSS / lists / release feeds
                  ↓
 feedroom collect + source helpers
                  ↓
@@ -37,7 +37,7 @@ event groups → source titles or bounded article evidence and OpenRouter headli
                  ↓
 dated post: Hong Kong date + up to six bullets + ordered source URLs and IDs
                  ├─ preview JSON and optional ordered PNG cards (no journal or Threads access)
-                 └─ explicit Threads publish → account journal in SQLite or R2
+                 └─ explicit Threads publish → account journal in SQLite
 ```
 
 `feedroom/collector.py` owns the time windows, normalization, topic and depth signals, deduplication, and per-source errors. The legacy `scripts/ai_news_collect.py` entry point still supports the 14-day seen file for manual briefings.
@@ -61,5 +61,5 @@ Card publishing uses a private R2 bucket with separate credentials for media. Ea
 - Text runs create a text container. Card runs create a single-image or carousel container. Each post uses `topic_tag=AI Threads` and omits the link attachment and AI self-disclosure field. The publisher saves the container ID in the journal and waits for the container to become ready. It records `publishing` with a conditional write before submitting the post. A later run checks the existing container and searches pages of account posts for a unique match. An unresolved result holds further publishing. Duplicate container creation under contention is safe because only the recorded container may be published.
 - After a publish or recovery succeeds, the publisher saves the confirmed post ID and marks the record published. It then reads the Threads media `timestamp` and conditionally fills `published_at` for the same ID. If the metadata request fails, the timestamp stays unknown and the confirmed publication remains recorded.
 - Local Docker Compose passes `.env` values to the container and keeps the SQLite journal at `/data/threads.sqlite3` in the named `threads-state` volume. Preview commands keep output local. Scheduled and manually invoked publish commands verify the account and use conditional journal writes before sending a post.
-- Bare date keys retain their daily meaning in both SQLite and R2. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account.
+- Bare date keys retain their daily meaning in SQLite. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account.
 - Recovery matches the exact post text and also checks the attachment URL for older containers that recorded a lead `source_url` as their attachment. Existing entries can be reused as-is. A missing or ambiguous Threads response remains unresolved until a later run can identify the recorded container and unique post.
