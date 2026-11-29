@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from feedroom.briefing import select_draft, thread_length
 from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, DAIR_AI_PAPERS, candidate, collect
-from feedroom.journal import LocalJournal, R2Journal
+from feedroom.journal import LocalJournal
 from feedroom.paper import load_reading, save_reading, select_paper
 from feedroom.publishing import deliver
 from feedroom.threads import Threads, ThreadsError
@@ -111,7 +111,7 @@ class DailyPaperTests(TestCase):
               patch("feedroom.collector.dair_entries", return_value=[curated]),
               patch("feedroom.paper.ArticleReader.page", side_effect=[b"", b"", ABSTRACT]) as page,
               patch("feedroom.paper.complete_json", return_value={"summary": SUMMARY})):
-            result = select_paper(cache, lambda ids: collect(None, 0, 8, as_of=NOW, published_ids=ids,
+            result = select_paper(cache, lambda ids: collect(0, 8, as_of=NOW, published_ids=ids,
                                                            reading_only=True), {used["id"]}, day=DAY)
         self.assertEqual(result["candidate_source"], "fresh")
         self.assertEqual(result["draft"].source_url, fresh["url"])
@@ -198,13 +198,13 @@ class DailyPaperTests(TestCase):
         page.assert_not_called()
         threads.create.assert_not_called()
 
-    def test_preview_only_reads_the_configured_r2_journal(self):
+    def test_preview_reads_the_sqlite_journal_without_writing(self):
         published, available = paper(1), paper(2)
         path = self.root / "candidates.json"
         path.write_text(json.dumps(collection(published, available)), encoding="utf-8")
-        journal = Mock(spec=R2Journal)
+        journal = Mock(spec=LocalJournal)
         journal.read.return_value = ({DAY: {"status": "published", "source_url": published["url"] + "v2"}}, "etag")
-        with (patch.dict("os.environ", {"THREADS_ACCOUNT_ID": "11", "FEEDROOM_R2_BUCKET": "fixture"}, clear=True),
+        with (patch.dict("os.environ", {"THREADS_ACCOUNT_ID": "11"}, clear=True),
               patch("feedroom.cli.open_journal", return_value=journal) as open_journal,
               patch("feedroom.cli.Threads") as threads,
               patch("feedroom.paper.ArticleReader.page", return_value=ABSTRACT),

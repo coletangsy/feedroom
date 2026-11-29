@@ -11,9 +11,9 @@
 Use `feedroom collect` to inspect candidate JSON, `feedroom preview` for a source-title draft, and `feedroom preview --editorial` for the Cantonese digest.
 
 - Ground each headline in its event evidence. Keep the Hong Kong date on the first line and place up to six headlines below it.
-- The local Docker host owns the daily trigger. See the [README](README.md) for Compose, publishing, and optional Cloudflare deployment.
+- The local Docker host owns the daily trigger. See the [README](README.md) for Compose and publishing.
 - Keep runtime journals and credentials out of Git. Use fixtures and a mocked Threads client for automated checks.
-- Run `python3 -m unittest discover -s tests -v` for Python changes and `node --test tests/cloudflare.test.mjs` for Cloudflare scheduler changes.
+- Run `python3 -m unittest discover -s tests -v` for Python changes.
 
 ## Releases
 
