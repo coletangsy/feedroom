@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep source fetches on public HTTPS and the original host. A redirect to another host, a private address, or a non-HTTPS URL is refused.
+- Pin the checks workflow's setup actions and the Python base image to immutable revisions.
+
 ## [v00004] - 2026-11-29
 
 ### Changed
