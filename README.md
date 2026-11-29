@@ -157,7 +157,7 @@ Mac LaunchAgent `local.feedroom.publish` 在香港時間 09:30 用 `desktop-linu
 排程主機在 `.env` 使用明確的版本，例如 `FEEDROOM_CARDS_IMAGE=feedroom-cards:v00001`。未設定這項變數時，Compose 會繼續使用以 project 命名的映像。從舊版遷移時，可沿用現有映像，待正式版本通過驗證再設定 `.env`。
 
 1. 從同步到 `origin/main` 的乾淨排程 checkout 操作。用 `df -h /System/Volumes/Data` 和 `docker --context desktop-linux system df` 檢查 Mac 可用空間、映像及建置快取。有足夠主機空間才建置。若排程日誌顯示 Docker 無法啟動，先檢查 Docker Desktop 的主機日誌和磁碟，再查 Threads。
-2. 選定已發佈的 GitHub Release，並核對 Git tag 指向定版 PR 的合併 SHA。用獨立 worktree 從該 tag 建置，例如 `feedroom-cards:v00001`。OCI labels 記錄版本及完整 Git SHA。相同版本的映像可在兩項 label 都相符時重用。先為目前使用的映像加上帶 UTC 時間的回退標籤。首次安裝尚無現用映像時，略過回退標籤。
+2. 選定已發佈的 GitHub Release，並核對 Git tag 指向定版 PR 的合併 SHA。用獨立 worktree 從該 tag 建置，例如 `feedroom-cards:v00001`。OCI labels 記錄版本及完整 Git SHA。相同版本的映像可在兩項 label 都相符時重用。記下目前的 `.env` 映像設定、Compose 選用的標籤，以及現有映像的 ID。沿用原有標籤，保留映像至切換驗證完成。
 
    ```sh
    version=v00001
@@ -168,8 +168,7 @@ Mac LaunchAgent `local.feedroom.publish` 在香港時間 09:30 用 `desktop-linu
    repository=feedroom-cards
    active=$(docker --context desktop-linux compose -p feedroom --env-file .env --profile cards config --images feedroom-cards)
    if previous_id=$(docker --context desktop-linux image inspect --format '{{.Id}}' "$active" 2>/dev/null); then
-     rollback="${repository}:before-refresh-$(date -u +%Y%m%dT%H%M%SZ)"
-     docker --context desktop-linux image tag "$previous_id" "$rollback"
+     printf '%s %s\n' "$active" "$previous_id"
    fi
    candidate="${repository}:$version"
    if ! docker --context desktop-linux image inspect "$candidate" >/dev/null 2>&1; then
@@ -192,7 +191,7 @@ Mac LaunchAgent `local.feedroom.publish` 在香港時間 09:30 用 `desktop-linu
      "$candidate" preview --candidates /tmp/card-candidates.json --cards-dir /tmp/card-check
    ```
 
-   驗證通過後，在排程 checkout 的 `.env` 將 `FEEDROOM_CARDS_IMAGE` 設為 `$candidate` 的值，再核對 Compose 選用該版本及正常啟動。將版本、Git SHA、前後 image ID、回退標籤和驗證結果記錄在 Git 忽略的 `build/docker-images/`。
+   驗證通過後，在排程 checkout 的 `.env` 將 `FEEDROOM_CARDS_IMAGE` 設為 `$candidate` 的值，再核對 Compose 選用該版本、沿用 `feedroom_threads-state` 掛載至 `/data`，並確認排程服務可正常啟動。
 
    ```sh
    test "$(docker --context desktop-linux compose -p feedroom --env-file .env --profile cards config --images feedroom-cards)" = "$candidate" &&
@@ -200,9 +199,9 @@ Mac LaunchAgent `local.feedroom.publish` 在香港時間 09:30 用 `desktop-linu
      run --rm --no-deps --pull never -T --interactive=false feedroom-cards --help
    ```
 
-   若 Compose 啟動檢查失敗且有回退映像，把 `.env` 的 `FEEDROOM_CARDS_IMAGE` 改為已記錄的回退標籤，再核對 Compose 設定及執行 `--help`。沿用 `feedroom_threads-state`，其中的發佈歷史可防止重複發帖。完成或停止驗證後，用 `git worktree remove "$release_checkout"` 移除暫存 checkout。
+   若切換後的檢查失敗，還原 `.env` 原有的映像設定，再核對 Compose 設定及執行 `--help`。完成或停止驗證後，用 `git worktree remove "$release_checkout"` 移除暫存 checkout。
 
-4. 每次更新後檢查保留狀況。每個有排程的服務保留現用映像及最近兩個不同的已驗證回退映像。清理前核對所有已載入的排程、容器使用的映像和回退紀錄，逐個確認舊標籤後用 `docker --context desktop-linux image rm --no-prune` 移除指定標籤。建置快取獨立檢查，按需另外清理。保留所有專案的 volumes，清理範圍限於已確認的 Feedroom 映像。
+4. 切換驗證通過後，核對所有已載入的排程及現有容器使用的映像。確認舊映像已無依賴，再用 `docker --context desktop-linux image rm --no-prune` 移除被取代的 Feedroom 排程映像標籤，包括同一映像的舊回退標籤。保留 volumes。把版本、Git SHA、前後 image ID、已移除的標籤和驗證結果記錄在 Git 忽略的 `build/docker-images/`。日後如需回退，從上一個已驗證的 release tag 重建映像，再走同一套驗證及切換流程。
 
 ## 來源與選題
 
@@ -239,6 +238,8 @@ node --test tests/cloudflare.test.mjs
 ## Cloudflare（選用）
 
 `cloudflare.config.ts` 透過 Cloudflare Containers 和 Cron Triggers 在每日 08:00 HKT 執行同一映像。部署需 Cloudflare Workers Paid、Docker 和 Node.js 24.22 或同系列更新版本。用 `npm ci` 安裝指定的 CLI，再執行 `npx cf build` 檢查建置。`npx cf deploy` 的排程預設執行 `preview`。 [Cloudflare CLI](https://developers.cloudflare.com/cf/projects/) · [Cloudflare 排程容器](https://developers.cloudflare.com/containers/examples/cron/)
+
+Cloudflare Vite plugin 會用 `cloudflare-build/…/feedroom-daily-base:…` 為本機建置產物加標籤。Cloudflare 的建置輸出會記錄這個標籤，供 `npx cf deploy --prebuilt` 讀取。本機排程使用 `feedroom-cards:vXXXXX`，其換版清理只涵蓋被取代的排程映像。
 
 要在 Cloudflare 發佈，準備私人 R2 bucket，以及只限該 bucket 的 Object Read & Write 憑證。在 Worker Settings → Variables and Secrets 設定兩項 OpenRouter 變數、兩項 Threads 變數及 `FEEDROOM_R2_ACCOUNT_ID`、`FEEDROOM_R2_BUCKET`、`FEEDROOM_R2_ACCESS_KEY_ID`、`FEEDROOM_R2_SECRET_ACCESS_KEY`，再執行 `npx cf deploy --mode publish`。發佈歷史會保存於 `threads/<Threads account ID>.json`，跨容器休眠保留。 [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [R2 憑證](https://developers.cloudflare.com/r2/api/tokens/) · [Cloudflare 部署模式](https://developers.cloudflare.com/cf/projects/)
 
