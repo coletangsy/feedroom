@@ -3,15 +3,17 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 from urllib.robotparser import RobotFileParser
 
-from feedroom.briefing import CardDraft, build_card
+from feedroom.briefing import CardDraft, build_card, select_draft
 from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, DAIR_AI_PAPERS, TLDR_AI_FEED, Feed, candidate, collect, item_id
 from feedroom.evidence import ArticleReader
 from feedroom.journal import LocalJournal
+from feedroom.publishing import deliver
+from feedroom.threads import Threads, ThreadsError
 from feedroom.weekly import daily_posts, weekly_groups, weekly_window
 
 
@@ -160,14 +162,19 @@ class WeeklyPreviewTests(TestCase):
                 {"2026-11-16": {"status": "published", "published_at": "2026-11-16T08:00:00+08:00",
                                 "source_url": url, "text": "每日摘要：未經驗證嘅舊圖卡文案。"}}, None,
             )
+            candidates = Path(directory) / "candidates.json"
+            candidates.write_text('{"candidates": [], "collection_errors": []}', encoding="utf-8")
             with (patch("feedroom.collector.FEEDS", ()), patch("feedroom.collector.GITHUB_RELEASES", ()),
                   patch("feedroom.collector.paper_candidates", return_value=[]),
                   patch.object(ArticleReader, "text", return_value=excerpt) as reader,
                   patch("feedroom.weekly_writer._complete_weekly", return_value={"items": []}) as model,
                   patch("builtins.print")):
-                self.assertEqual(main(["weekly-preview", "--as-of", "2026-11-16T18:00:00+08:00",
-                                       "--account", "123", "--daily-journal", str(state_path)]), 0)
-        reader.assert_called_once_with(url)
+                command = ["weekly-preview", "--as-of", "2026-11-16T18:00:00+08:00",
+                           "--account", "123", "--daily-journal", str(state_path)]
+                self.assertEqual(main(command), 0)
+                self.assertEqual(main([*command, "--candidates", str(candidates)]), 0)
+        self.assertEqual(reader.call_args_list, [call(url), call(url)])
+        self.assertEqual(model.call_args_list[0], model.call_args_list[1])
         [event] = model.call_args.args[0]["events"]
         self.assertTrue(event["daily_backed"])
         self.assertEqual(event["primary_source"]["url"], url)
@@ -276,3 +283,108 @@ class WeeklyPreviewTests(TestCase):
             self.assertFalse(backed)
             self.assertEqual(group[0]["source"], DAILY_PAPERS)
             self.assertEqual(group[0]["url"], "https://arxiv.org/abs/2611.00009")
+
+
+class WeeklyPublishTests(TestCase):
+    SUNDAY = "2026-11-22"
+    TIME = datetime.fromisoformat("2026-11-22T18:00:03+08:00")
+    MONDAY = datetime.fromisoformat("2026-11-23T00:04:00+08:00")
+    CUTOFF = "2026-11-22T18:00:00+08:00"
+
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        state = root / "threads.sqlite3"
+        self.journal = LocalJournal(state, "123")
+        self.threads = Mock(spec=Threads, account_id="123")
+        self.media = Mock()
+        self.clock = self.enterContext(patch("feedroom.cli.datetime"))
+        self.clock.now.return_value = self.TIME
+        self.enterContext(patch.dict("os.environ", {"THREADS_ACCOUNT_ID": "123", "THREADS_ACCESS_TOKEN": "synthetic",
+                                                   "FEEDROOM_STATE_DB": str(state)}, clear=True))
+        self.enterContext(patch("feedroom.cli.Threads", return_value=self.threads))
+        self.enterContext(patch("feedroom.cli.open_media", return_value=self.media))
+        self.enterContext(patch("feedroom.publishing.sleep"))
+        self.output = self.enterContext(patch("builtins.print"))
+        self.collect = self.enterContext(patch("feedroom.cli.collect", return_value={"candidates": [], "collection_errors": []}))
+
+    def run_weekly(self, *args, expected="published"):
+        self.assertEqual(main(["weekly-publish", *args]), 0)
+        result = json.loads(self.output.call_args.args[0])
+        self.assertEqual((result["status"], result["day"]), (expected, self.SUNDAY))
+
+    def test_empty_week_skips_without_creating_a_post(self):
+        self.run_weekly(expected="no_story")
+        self.threads.verify_account.assert_called_once()
+        self.assertEqual(self.journal.read()[0], {})
+        self.threads.create_image.assert_not_called()
+        self.threads.publish.assert_not_called()
+        self.media.upload.assert_not_called()
+
+    def test_dual_cards_and_legacy_daily_record_survive_an_uncertain_publish_across_midnight(self):
+        item = article("older-release", "2026-11-15")
+        old = {"status": "published", "source_url": item["url"], "published_at": "2026-11-19T09:30:00+08:00"}
+        self.assertTrue(self.journal.write({"2026-11-19": old}, None))
+        self.collect.return_value["candidates"] = [item]
+        headline = "研究團隊公開新模型"
+        first = "團隊公佈新版，畀研究員直接試用。"
+        second = "原文解釋咗今次發佈嘅做法。"
+        self.media.upload.return_value = ("https://media.example/one", "https://media.example/two")
+        self.threads.create_image.side_effect = ["31", "32"]
+        self.threads.create_carousel.return_value = "41"
+        self.threads.status.side_effect = ["FINISHED", "FINISHED", "FINISHED", "PUBLISHED"]
+        self.threads.publish.side_effect = ThreadsError("connection lost")
+        self.threads.find_post.return_value = "51"
+        self.threads.publication_time.return_value = None
+        with (patch("feedroom.weekly_writer.ArticleReader.text", return_value=""),
+              patch("feedroom.weekly_writer._complete_weekly", return_value={"items": [
+                  {"event_id": "W1", "headline": headline, "summary": first, "detail": second}]}) as writer,
+              patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))) as render):
+            self.assertEqual(main(["weekly-publish"]), 1)
+            self.assertTrue(writer.call_args.args[0]["events"][0]["daily_backed"])
+            cards = render.call_args.args[0]
+            self.assertEqual([card.summary for card in cards], [first, second])
+            self.assertEqual(render.call_args.kwargs, {"weekly": True})
+            self.clock.now.return_value = self.MONDAY
+            self.run_weekly("--as-of", self.CUTOFF, expected="reconciled")
+            self.run_weekly("--as-of", self.CUTOFF, expected="already_published")
+        self.collect.assert_called_once()
+        self.assertEqual(self.collect.call_args.kwargs["as_of"].isoformat(), self.CUTOFF)
+        posts, _ = self.journal.read()
+        self.assertEqual(posts["2026-11-19"], old)
+        self.assertEqual(set(posts), {"2026-11-19", f"{self.SUNDAY}:weekly"})
+        saved = posts[f"{self.SUNDAY}:weekly"]
+        self.assertEqual((saved["post_id"], saved["status"]), ("51", "published"))
+        self.assertIn(item["url"], saved["text"])
+        self.assertEqual(self.threads.create_image.call_args_list, [
+            call("https://media.example/one", alt_text=f"{headline}\n{first}\nFixture", carousel_item=True),
+            call("https://media.example/two", alt_text=f"{headline}\n{second}\nFixture", carousel_item=True),
+        ])
+        self.threads.create_carousel.assert_called_once_with(saved["text"], ("31", "32"), topic_tag="AI Threads")
+        self.threads.publish.assert_called_once_with("41")
+        self.threads.find_post.assert_called_once_with(saved["text"], str(int(self.TIME.timestamp())),
+                                                       link_attachment=None, media_type="CAROUSEL_ALBUM")
+
+    def test_daily_run_does_not_expire_sunday_weekly_draft_before_a_monday_retry(self):
+        item = article("release", "2026-11-20")
+        card = build_card("開源模型有更新", item, "開發團隊公佈新版。")
+        draft = CardDraft(item["id"], item["title_id"], f"{self.SUNDAY}\n每週 AI 摘要", cards=(card,))
+        self.media.upload.return_value = ("https://media.example/one",)
+        self.threads.create_image.return_value = "41"
+        self.threads.status.side_effect = ["IN_PROGRESS"] * 5 + ["FINISHED"]
+        self.threads.publish.return_value = "51"
+        self.threads.publication_time.return_value = None
+        with (patch("feedroom.cli.write_weekly_draft", return_value=draft),
+              patch("feedroom.publishing.render_cards", return_value=(Path("01.png"),))):
+            self.assertEqual(main(["weekly-publish"]), 1)
+            unused = Mock(return_value={"candidates": [], "collection_errors": []})
+            self.assertEqual(deliver(self.journal, self.threads, unused, self.MONDAY, write=select_draft)["status"], "no_story")
+            self.clock.now.return_value = self.MONDAY
+            self.run_weekly("--as-of", self.CUTOFF)
+        self.collect.assert_called_once()
+        self.threads.create_image.assert_called_once()
+        self.threads.publish.assert_called_once_with("41")
+
+    def test_explicit_sunday_cutoff_is_required_after_midnight(self):
+        self.clock.now.return_value = self.MONDAY
+        self.assertEqual(main(["weekly-publish"]), 1)
+        self.threads.verify_account.assert_not_called()
