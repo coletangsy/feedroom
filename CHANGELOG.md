@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v00004] - 2026-11-29
+
 ### Changed
 
 - Keep the existing scheduler image through activation checks, then remove it and any old rollback tags once the new release is verified.
