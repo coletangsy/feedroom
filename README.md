@@ -77,12 +77,14 @@ docker run --rm --init --ipc=host --network none \
 
 每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文包含涵蓋日期與原文網址，並在 500 字元內按重要性保留可容納的故事。
 
-設定 `OPENROUTER_API_KEY`、`OPENROUTER_MODEL` 及 `THREADS_ACCOUNT_ID` 後，可用下列指令生成草稿。`--daily-journal` 可指定現有 SQLite 紀錄，CLI 以唯讀模式開啟。加上 `--candidates` 可重播既有的 `feedroom collect` JSON。需要圖卡時提供新的 `--cards-dir`。
+設定 `OPENROUTER_API_KEY`、`OPENROUTER_MODEL` 及 `THREADS_ACCOUNT_ID` 後，可用下列指令生成草稿。`--daily-journal` 可指定現有 SQLite 紀錄，CLI 以唯讀模式開啟。加上 `--candidates` 可重播既有的 `feedroom collect` JSON，並補讀清單缺少的已發佈日更原文。需要圖卡時提供新的 `--cards-dir`。
 
 ```sh
 feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
   --daily-journal state/threads.sqlite3 --cards-dir build/weekly-2026-11-22
 ```
+
+週日 18:00 HKT 用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預設截稿固定為當日 18:00 HKT。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。空週會跳過。
 
 ### 用 R2 發佈圖卡
 
@@ -118,7 +120,7 @@ docker compose run --rm feedroom publish
 
 ### 下午「今日讀一篇」
 
-日更收集後會把 `reading` 清單保存在 Compose 的 `threads-state` volume。下午優先用同一帳戶、同一香港日期的清單，按原有排序找一篇能讀到 arXiv 原文摘要的論文。清單缺失、過期或沒有合適論文時，會重新收集 Hugging Face Daily Papers 和 DAIR.AI。可從任一來源選題，但原文連結必須指向 arXiv 論文頁。發佈時按帳戶歷史排除已刊出的論文，沒有合資格論文便跳過。
+日更收集後會把 `reading` 清單保存在 Compose 的 `threads-state` volume。下午優先用同一帳戶、同一香港日期的清單，按原有排序找一篇能讀到 arXiv 原文摘要的論文。若草稿驗證後仍無法放入合格摘要，便試下一篇。清單缺失、過期或沒有合適論文時，會重新收集 Hugging Face Daily Papers 和 DAIR.AI，並可再試一次快照中未讀到的摘要。可從任一來源選題，但原文連結必須指向 arXiv 論文頁。發佈時按帳戶歷史排除已刊出的論文，沒有合資格論文便跳過。
 
 先用 Docker 預覽並核對選題、粵語摘要、原文連結和字數。預覽需要 OpenRouter 設定。若已配置 `THREADS_ACCOUNT_ID`，預覽會嘗試讀取該帳戶的候選快照，並唯讀核對已配置的 SQLite 或 R2 發佈紀錄。輸出的 `candidate_source` 會標示用快照 `cached` 或重新收集 `fresh`。
 
@@ -129,13 +131,14 @@ docker compose --env-file .env run --rm feedroom paper-preview
 
 確認預覽後，用下文同一主機、Docker context、Compose project 和 `.env` 排程執行 `feedroom paper-publish`，讓日更和下午任務共用快照及發佈紀錄。
 
-### 每日排程與發佈紀錄
+### 主機排程與發佈紀錄
 
-試帖確認後，由本機主機排程每日呼叫 Compose，並保留輸出及錯誤紀錄。排程時主機需開機，Docker 服務需已啟動。以下是 UTC 主機的 cron 範例，日更為香港時間 08:00，論文為香港時間 15:00。下午鐘點可在主機排程中調整，啟用前先核對並避開日更和週日欄目。使用其他主機時區請換算時間，並換入實際 checkout 和 Docker 路徑。
+試帖確認後，由本機主機排程呼叫 Compose，並保留輸出及錯誤紀錄。排程時主機需開機，Docker 服務需已啟動。以下 UTC 主機範例對應香港時間日更 08:00、論文 15:00 和週日週報 18:00。Mac 的 LaunchAgent 按主機香港時間執行，日更為 09:30。使用其他主機時區請換算時間，並換入實際 checkout 和 Docker 路徑。若仍有 Sunday Notes 觸發器，在切換週報時停用。
 
 ```cron
-0 0 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose --env-file .env run --rm feedroom publish
-0 7 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose --env-file .env run --rm feedroom paper-publish
+0 0 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm feedroom-cards publish --with-cards
+0 7 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm feedroom-cards paper-publish
+0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm feedroom-cards weekly-publish
 ```
 
 Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳戶的 `/data/reading-<帳戶 ID>.json`。每個帳戶在同一香港日期及時段最多發佈一次。搬遷主機前先備份 volume，切換排程前先處理未確認的發佈，並確認新環境讀到同一份歷史。每個帳戶的每個時段只啟用一個觸發器。

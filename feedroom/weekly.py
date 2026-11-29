@@ -29,6 +29,16 @@ def weekly_window(value: str) -> tuple[datetime, datetime]:
     return start, cutoff
 
 
+def weekly_publish_window(value: str | None, now: datetime) -> tuple[datetime, datetime]:
+    default_cutoff = now.astimezone(HKT).replace(hour=18, minute=0, second=0, microsecond=0)
+    start, cutoff = weekly_window(value if value is not None else default_cutoff.isoformat())
+    if cutoff.weekday() != 6:
+        raise ValueError("Weekly publishing needs a Hong Kong Sunday cutoff. Use --as-of to resume a Sunday run.")
+    if cutoff > now:
+        raise ValueError("The weekly cutoff has not arrived yet.")
+    return start, cutoff
+
+
 def daily_posts(path: Path, account: str) -> dict:
     if not path.is_file():
         raise ValueError(f"Daily SQLite journal does not exist: {path}")
@@ -95,14 +105,15 @@ def weekly_groups(
             repeats.append((group, False))
         else:
             supplements_by_source[group[0]["source"]] = (group, False)
-    if listed_daily_links is not None:
-        for url in sorted(links.difference(listed_daily_links)):
-            address = urlsplit(url)
-            if address.scheme == "https" and address.netloc in ARTICLE_HOSTS:
-                # The writer must retrieve original article text for these links.
-                daily.append(([{
-                    "url": url, "id": item_id(url, ""), "title": url, "title_id": title_id(url),
-                    "source": address.netloc, "published_at": None, "summary_or_snippet": "",
-                }], True))
+    if listed_daily_links is None:
+        listed_daily_links = {item["url"] for item in candidates if has_original_source(item) and from_daily(item)}
+    for url in sorted(links.difference(listed_daily_links)):
+        address = urlsplit(url)
+        if address.scheme == "https" and address.netloc in ARTICLE_HOSTS:
+            # The writer must retrieve original article text for these links.
+            daily.append(([{
+                "url": url, "id": item_id(url, ""), "title": url, "title_id": title_id(url),
+                "source": address.netloc, "published_at": None, "summary_or_snippet": "",
+            }], True))
     supplemental = [*supplements_by_source.values(), *repeats][:MAX_SUPPLEMENT_CANDIDATES]
     return daily[:MAX_WEEKLY_EVENTS - len(supplemental)] + supplemental
