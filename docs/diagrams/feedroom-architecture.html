@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Feedroom 內容生產與發佈架構</title>
+  <style>
+    :root {
+      --paper: #fff;
+      --ink: #15263a;
+      --muted: #42546a;
+      --rule: #aabed0;
+      --zone: #f3f7fb;
+      --main: #245da6;
+      --main-tint: #eaf2fd;
+      --state: #1c6b54;
+      --state-tint: #edf7f2;
+      --external: #6243a0;
+      --external-tint: #f6f1fb;
+    }
+    body { margin: 0; background: var(--paper); }
+    main { overflow-x: auto; }
+    main:focus-visible { outline: 2px solid var(--main); outline-offset: -2px; }
+    .diagram {
+      display: block;
+      width: 1560px;
+      height: auto;
+      margin: 0 auto;
+      font-family: system-ui, "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+      fill: var(--ink);
+    }
+    .title { font-size: 44px; font-weight: 750; }
+    .subtitle { font-size: 21px; fill: var(--muted); }
+    .zone-title { font-size: 24px; font-weight: 720; fill: var(--main); }
+    .node-title { font-size: 23px; font-weight: 700; }
+    .body { font-size: 17px; fill: var(--muted); }
+    .mono {
+      font-family: ui-monospace, "SF Mono", Menlo, "PingFang TC", "Noto Sans CJK TC", monospace;
+      font-size: 16px;
+    }
+    .compact-mono { font-size: 14px; }
+    .window, .edge-label { font-size: 15px; font-weight: 650; }
+    .window { fill: var(--main); }
+    .legend, .source { font-size: 15px; fill: var(--muted); }
+    .canvas { fill: var(--paper); }
+    .zone, .card { stroke: var(--rule); stroke-width: 1.5; }
+    .zone { fill: var(--zone); }
+    .card { fill: var(--paper); }
+    .service { fill: var(--main-tint); }
+    .storage { fill: var(--state-tint); }
+    .external { fill: var(--external-tint); }
+    .flow { fill: none; stroke: var(--main); stroke-width: 2.5; }
+    .conditional { stroke: var(--external); stroke-dasharray: 7 5; }
+    .data { stroke: var(--state); }
+    .state-label { fill: var(--state); }
+    .external-label { fill: var(--external); }
+    @media print {
+      @page { size: landscape; margin: 8mm; }
+      main { overflow: visible; }
+      .diagram { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+<main tabindex="0" aria-label="可橫向捲動的 Feedroom 架構圖">
+  <svg class="diagram" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 928"
+       role="img" aria-labelledby="feedroom-title feedroom-desc">
+    <title id="feedroom-title">Feedroom 內容生產與發佈架構</title>
+    <desc id="feedroom-desc">本機 Mac 的 LaunchAgent 透過 Docker Compose 執行每日摘要和星期一至六的下午論文。週日週報設定已備妥。Feedroom 依公開來源、閱讀快照及發佈紀錄選題，驗證 OpenRouter 粵語稿，再預覽或發佈到 Threads。SQLite 保存發佈狀態，Cloudflare R2 提供具有效期限的圖卡網址。</desc>
+    <defs>
+      <marker id="arrow-main" viewBox="0 0 10 10" refX="9" refY="5"
+              markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 0L10 5L0 10Z" fill="var(--main)"/>
+      </marker>
+      <marker id="arrow-state" viewBox="0 0 10 10" refX="9" refY="5"
+              markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 0L10 5L0 10Z" fill="var(--state)"/>
+      </marker>
+      <marker id="arrow-conditional" viewBox="0 0 10 10" refX="9" refY="5"
+              markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 0L10 5L0 10Z" fill="var(--external)"/>
+      </marker>
+    </defs>
+
+    <rect class="canvas" width="1560" height="928"/>
+    <text class="title" x="48" y="75">Feedroom 內容生產與發佈架構</text>
+    <text class="subtitle" x="48" y="111">整理 AI 與資料科學消息、論文和週報，以原文為依據發佈粵語 Threads 帖文。</text>
+    <text class="mono window" x="1512" y="66" text-anchor="end">v00003 · 7a99eae</text>
+    <text class="source" x="1512" y="99" text-anchor="end">2026-11-29 · 香港時間</text>
+
+    <rect class="zone" x="300" y="144" width="878" height="606" rx="16"/>
+    <text class="zone-title" x="328" y="184">本機 Mac · LaunchAgent 與 Docker Compose</text>
+    <text class="mono" x="1140" y="184" text-anchor="end">feedroom-cards:v00003</text>
+
+    <!-- The daily and paper schedules feed the shared drafting path. Weekly joins when enabled. -->
+    <g aria-hidden="true">
+      <path class="flow" d="M256 286H328" marker-end="url(#arrow-main)"/>
+      <path class="flow" d="M455 354V446" marker-end="url(#arrow-main)"/>
+      <path class="flow" d="M733 354V387H455"/>
+      <path class="flow conditional" d="M1011 354V387H733"/>
+      <path class="flow" d="M256 504H328" marker-start="url(#arrow-main)" marker-end="url(#arrow-main)"/>
+      <path class="flow" d="M710 501H823" marker-end="url(#arrow-main)"/>
+      <path class="flow" d="M1138 493H1232" marker-end="url(#arrow-main)"/>
+      <path class="flow conditional" d="M490 560V625" marker-end="url(#arrow-conditional)"/>
+      <path class="flow data" d="M980 560V625" marker-start="url(#arrow-state)" marker-end="url(#arrow-state)"/>
+      <path class="flow data" d="M1138 531H1199V676H1232" marker-end="url(#arrow-state)"/>
+      <path class="flow data" d="M1372 625V560" marker-end="url(#arrow-state)"/>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card" x="48" y="231" width="208" height="113" rx="9"/>
+      <text class="node-title" x="68" y="265">公開來源</text>
+      <text class="body" x="68" y="295">RSS、官網、版本公告</text>
+      <text class="body" x="68" y="319">Hugging Face、DAIR.AI</text>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card service" x="328" y="215" width="254" height="139" rx="9"/>
+      <text class="window" x="350" y="243">每日 09:30 · 已載入</text>
+      <text class="node-title" x="350" y="276">每日 AI 摘要</text>
+      <text class="mono" x="350" y="307">publish --with-cards</text>
+      <text class="body" x="350" y="332">36 小時快訊、論文候選</text>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card service" x="606" y="215" width="254" height="139" rx="9"/>
+      <text class="window" x="628" y="243">星期一至六 15:00 · 已載入</text>
+      <text class="node-title" x="628" y="276">今日讀一篇</text>
+      <text class="mono" x="628" y="307">paper-publish</text>
+      <text class="body" x="628" y="332">快照優先，讀取 arXiv 摘要</text>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card external" x="884" y="215" width="254" height="139" rx="9"/>
+      <text class="window external-label" x="906" y="243">週日 18:00 · 待啟用</text>
+      <text class="node-title" x="906" y="276">每週 AI 摘要</text>
+      <text class="mono" x="906" y="307">weekly-publish</text>
+      <text class="body" x="906" y="332">已刊日更、最多一則補選</text>
+    </g>
+
+    <text class="edge-label" x="474" y="422">選題與來源證據</text>
+
+    <g data-node>
+      <rect data-node-box class="card external" x="48" y="449" width="208" height="111" rx="9"/>
+      <text class="node-title" x="68" y="484">OpenRouter</text>
+      <text class="body" x="68" y="513">接收原文證據</text>
+      <text class="body" x="68" y="538">回傳粵語結構化草稿</text>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card service" x="328" y="446" width="382" height="114" rx="9"/>
+      <text class="node-title" x="350" y="481">選題、撰稿及驗證</text>
+      <text class="body" x="350" y="513">去重、分組並補讀原文</text>
+      <text class="body" x="350" y="538">核對來源、數字、格式及字數</text>
+    </g>
+
+    <text class="edge-label" x="766" y="482" text-anchor="middle">通過驗證</text>
+
+    <g data-node>
+      <rect data-node-box class="card service" x="823" y="446" width="315" height="114" rx="9"/>
+      <text class="node-title" x="847" y="481">發佈及復原</text>
+      <text class="body" x="847" y="513">寫入紀錄、查證重試、防止重複</text>
+      <text class="body" x="847" y="538">每日及週報以 Chromium 生成圖卡</text>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card external" x="1232" y="446" width="280" height="114" rx="9"/>
+      <text class="node-title" x="1256" y="481">Threads</text>
+      <text class="body" x="1256" y="513">每日及週報圖卡</text>
+      <text class="body" x="1256" y="538">下午論文純文字</text>
+    </g>
+
+    <text class="edge-label" x="1203" y="478" text-anchor="middle">發佈</text>
+    <text class="edge-label state-label" x="1208" y="610">PNG</text>
+    <text class="edge-label external-label" x="509" y="600">手動預覽</text>
+    <text class="edge-label state-label" x="1000" y="600">共用發佈狀態</text>
+    <text class="edge-label state-label" x="1388" y="598">簽名網址讀取圖卡</text>
+
+    <g data-node>
+      <rect data-node-box class="card" x="328" y="625" width="382" height="104" rx="9"/>
+      <text class="node-title" x="350" y="661">本機預覽</text>
+      <text class="mono compact-mono" x="350" y="687">preview · paper-preview · weekly-preview</text>
+      <text class="body" x="350" y="713">輸出 JSON，日更及週報可另存 PNG</text>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card storage" x="823" y="625" width="315" height="104" rx="9"/>
+      <text class="node-title" x="847" y="661">共用 SQLite 與閱讀快照</text>
+      <text class="mono compact-mono" x="847" y="687">feedroom_threads-state → /data</text>
+      <text class="body" x="847" y="713">帖文 ID、來源及每日論文候選</text>
+    </g>
+
+    <g data-node>
+      <rect data-node-box class="card storage" x="1232" y="625" width="280" height="104" rx="9"/>
+      <text class="node-title" x="1256" y="661">Cloudflare R2</text>
+      <text class="body" x="1256" y="689">私人圖卡 · 簽名網址 1 小時</text>
+      <text class="mono" x="1256" y="713">threads/YYYY-MM-DD/</text>
+    </g>
+
+    <path d="M48 775H1512" stroke="var(--rule)"/>
+    <text class="zone-title" x="48" y="811">本機換版</text>
+    <text class="body" x="48" y="842">由 Release tag 建置 → 核對 OCI 標籤、圖卡及 Compose → 切換後移除舊映像</text>
+    <text class="zone-title" x="862" y="811">選用的 Cloudflare Workers／Containers</text>
+    <text class="body" x="862" y="842">部署設定留在 repo，現行發佈排程由 Mac 執行。</text>
+
+    <path d="M48 874H1512" stroke="var(--rule)"/>
+    <path class="flow" d="M48 903H85" marker-end="url(#arrow-main)"/>
+    <text class="legend" x="100" y="909">處理或傳送</text>
+    <path class="flow data" d="M236 903H273" marker-start="url(#arrow-state)" marker-end="url(#arrow-state)"/>
+    <text class="legend" x="288" y="909">雙向交換</text>
+    <path class="flow conditional" d="M405 903H442" marker-end="url(#arrow-conditional)"/>
+    <text class="legend" x="457" y="909">手動或待啟用</text>
+    <text class="source" x="1512" y="909" text-anchor="end">依據 · Mac LaunchAgent、compose.yaml、feedroom/cli.py、ARCHITECTURE.md</text>
+  </svg>
+</main>
+</body>
+</html>
