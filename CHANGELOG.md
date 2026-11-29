@@ -2,9 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Publish Sunday weekly digests with the weekly card layout and the shared Threads journal. An explicit Sunday cutoff resumes the same weekly record after midnight.
+
 ### Fixed
 
 - Retry unavailable arXiv abstracts after refreshing the afternoon reading shortlist and continue to the next paper when a grounded summary cannot fit.
+- Recover missing daily originals when replaying weekly candidates, using the same source checks as live collection.
 
 ## [v00002] - 2026-11-28
 
