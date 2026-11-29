@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep source fetches on public HTTPS and the original host. A redirect to another host, a private address, or a non-HTTPS URL is refused.
+- Pin the checks workflow's Python setup action and the Python base image to immutable revisions.
+
 ### Removed
 
 - Removed the Anthropic and Uber HTML page parsers. Other RSS feeds stay.
