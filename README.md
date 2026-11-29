@@ -164,7 +164,7 @@ docker compose run --rm feedroom publish
 
 日更收集後會把 `reading` 清單保存在 Compose 的 `threads-state` volume。下午優先用同一帳戶、同一香港日期的清單，按原有排序找一篇能讀到 arXiv 原文摘要的論文。若草稿驗證後仍無法放入合格摘要，便試下一篇。清單缺失、過期或沒有合適論文時，會重新收集 Hugging Face Daily Papers 和 DAIR.AI，並可再試一次快照中未讀到的摘要。可從任一來源選題，但原文連結必須指向 arXiv 論文頁。發佈時按帳戶歷史排除已刊出的論文，沒有合資格論文便跳過。
 
-先用 Docker 預覽並核對選題、粵語摘要、原文連結和字數。預覽需要 OpenRouter 設定。若已配置 `THREADS_ACCOUNT_ID`，預覽會嘗試讀取該帳戶的候選快照，並唯讀核對已配置的 SQLite 或 R2 發佈紀錄。輸出的 `candidate_source` 會標示用快照 `cached` 或重新收集 `fresh`。
+先用 Docker 預覽並核對選題、粵語摘要、原文連結和字數。預覽需要 OpenRouter 設定。若已配置 `THREADS_ACCOUNT_ID`，預覽會嘗試讀取該帳戶的候選快照，並唯讀核對 SQLite 發佈紀錄。輸出的 `candidate_source` 會標示用快照 `cached` 或重新收集 `fresh`。
 
 ```sh
 docker compose --env-file .env build feedroom
@@ -265,10 +265,9 @@ Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳�
 ### 主要研究與工程來源
 
 - OpenAI 官方綜合 feed 提供 Research 和 Signals 文章。 [OpenAI RSS](https://openai.com/news/rss.xml)
-- Anthropic 文章從官方頁面讀取摘要和日期。 [Anthropic News](https://www.anthropic.com/news) · [Anthropic Research](https://www.anthropic.com/research)
 - Google 和 Google DeepMind 的官方 blog 提供模型、研究、科學和應用文章。 [DeepMind Blog](https://deepmind.google/blog/rss.xml) · [Google Research](https://research.google/blog/rss/) · [Google Innovation & AI](https://blog.google/innovation-and-ai/rss/)
 - Apple、Meta 和 Microsoft 補充機器學習研究與工程實務。 [Apple Machine Learning Research](https://machinelearning.apple.com/) · [Meta Engineering AI Research](https://engineering.fb.com/category/ai-research/feed/) · [Microsoft Research](https://www.microsoft.com/en-us/research/feed/)
-- Netflix、Spotify 和 Uber 補充推薦系統、資料平台和 AI 工程。Uber 讀取官方工程頁當頁最多 20 篇。 [Netflix TechBlog](https://netflixtechblog.com/feed) · [Spotify Engineering](https://engineering.atspotify.com/feed/) · [Uber Engineering](https://www.uber.com/us/en/blog/engineering/)
+- Netflix 和 Spotify 補充推薦系統、資料平台和 AI 工程。 [Netflix TechBlog](https://netflixtechblog.com/feed) · [Spotify Engineering](https://engineering.atspotify.com/feed/)
 
 另有 Hugging Face RSS、AWS Machine Learning Blog、Databricks、PyTorch、NVIDIA Blog、TLDR AI、MIT Technology Review AI、The Verge AI、TechCrunch AI、Hacker News Algolia 與指定 GitHub releases。TLDR AI 會展開至原文連結。企業工程文章須符合 AI、資料科學、資料工程、推薦系統或實驗等主題。覆蓋範圍取決於各來源提供的內容。
 
@@ -283,22 +282,9 @@ python -m pip install '.[r2]'
 feedroom collect > /tmp/feedroom-candidates.json
 feedroom preview --candidates /tmp/feedroom-candidates.json
 python -m unittest discover -s tests -v
-node --test tests/cloudflare.test.mjs
 ```
 
-原有 `python3 scripts/ai_news_collect.py` 仍可用於手動收集。其 `--mark-seen` 管理獨立的 14 日已讀紀錄。
-
-## 選用的 Cloudflare Workers／Containers
-
-現行排程由本機 Mac 執行，Cloudflare R2 提供圖卡儲存。Repo 保留選用的 Workers／Containers 設定。截至 v00003（2026-11-29），已核對的 Cloudflare 帳戶沒有 `feedroom-daily` Worker。
-
-選用設定 `cloudflare.config.ts` 使用 Dockerfile 的 `runtime` target。若部署，Cron Trigger 會在每日 08:00 HKT 執行 `preview`。部署需 Cloudflare Workers Paid、Docker 和 Node.js 24.22 或同系列更新版本。用 `npm ci` 安裝指定的 CLI，再執行 `npx cf build` 檢查建置。 [Cloudflare CLI](https://developers.cloudflare.com/cf/projects/) · [Cloudflare 排程容器](https://developers.cloudflare.com/containers/examples/cron/)
-
-`npx cf build` 只在本機建置，Docker 標籤格式為 `cloudflare-build/…/feedroom-daily-base:…`。驗證完成後，可移除確定未被容器使用的建置映像。若已移除建置輸出引用的映像，執行 `npx cf deploy --prebuilt` 前須重新建置。
-
-如日後切換到 Cloudflare，每日純文字發佈需另備私人 R2 發佈紀錄 bucket，以及只限該 bucket 的 Object Read & Write 憑證。在 Worker Settings → Variables and Secrets 設定兩項 OpenRouter 變數、兩項 Threads 變數及 `FEEDROOM_R2_ACCOUNT_ID`、`FEEDROOM_R2_BUCKET`、`FEEDROOM_R2_ACCESS_KEY_ID`、`FEEDROOM_R2_SECRET_ACCESS_KEY`，再執行 `npx cf deploy --mode publish`。發佈歷史會保存於 `threads/<Threads account ID>.json`，跨容器休眠保留。 [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [R2 憑證](https://developers.cloudflare.com/r2/api/tokens/) · [Cloudflare 部署模式](https://developers.cloudflare.com/cf/projects/)
-
-計劃日後切換 Cloudflare 時，可在本機首次正式發佈前把四項 R2 變數填入 `.env`，讓兩個環境沿用同一份紀錄。若本機已有 SQLite 歷史，先備份及遷移，再啟用新排程。
+發佈紀錄只寫入 SQLite。若現行環境的 `.env` 設有 `FEEDROOM_R2_BUCKET`，先用目前映像把該 R2 紀錄複製到 `/data/threads.sqlite3`，再啟用這個版本。圖卡仍使用 `FEEDROOM_MEDIA_R2_*`。
 
 ## 維護文件
 

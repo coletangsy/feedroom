@@ -26,12 +26,12 @@ As of v00003 (2026-11-29), the Mac uses Docker Desktop's `desktop-linux` context
 | Monday–Saturday 15:00 | `feedroom-cards paper-publish` | Loaded as `local.feedroom.paper` |
 | Sunday 18:00 | `feedroom-cards weekly-publish` | Staged pending afternoon-paper acceptance |
 
-The Mac keeps its publication journal in SQLite and uses Cloudflare R2 for private card media. The optional Workers and Containers deployment is defined in `cloudflare.config.ts` and `deployment/cloudflare.mjs`. The checked Cloudflare account had no `feedroom-daily` Worker. The optional Worker defaults to preview and supports daily text publication with a separate R2 journal in publish mode. See the [Cloudflare setup](README.md#選用的-cloudflare-workerscontainers) for build and migration details.
+The Mac keeps its publication journal in SQLite at `/data/threads.sqlite3` and uses Cloudflare R2 for private card media.
 
 ## Data flow
 
 ```text
-RSS / official pages / lists / release feeds
+RSS / lists / release feeds
                  ↓
 feedroom collect + source helpers
                  ↓
@@ -41,10 +41,10 @@ event groups → source titles or bounded article evidence and OpenRouter headli
                  ↓
 dated post: Hong Kong date + up to six bullets + ordered source URLs and IDs
                  ├─ preview JSON and optional ordered PNG cards (no journal or Threads access)
-                 └─ explicit Threads publish → account journal in SQLite or R2
+                 └─ explicit Threads publish → account journal in SQLite
 ```
 
-`feedroom/collector.py` owns the time windows, normalization, topic and depth signals, deduplication, and per-source errors. Source fetches stay on public HTTPS and the original host. The source modules hold Anthropic and Uber extraction. The legacy `scripts/ai_news_collect.py` entry point still supports the 14-day seen file for manual briefings.
+`feedroom/collector.py` owns the time windows, normalization, topic and depth signals, deduplication, and per-source errors. Source fetches stay on public HTTPS and the original host.
 
 The `latest` lane uses a 36-hour window. The `reading` lane looks back 90 days for Hugging Face Daily Papers with at least 100 upvotes and for the most recent DAIR.AI Papers issue whose coverage ended before the reference date. DAIR.AI cards supply titles and curator snippets. The collector uses canonical arXiv URLs when the DAIR.AI paper slug contains an arXiv ID and the DAIR.AI paper page otherwise. For DAIR.AI, candidate `published_at` holds the issue coverage end date. Editorial evidence labels it `coverage_end_date` and cards omit the paper date. The shared shortlist has up to eight papers and makes room for the highest-ranked eligible DAIR.AI item after the highest-ranked Hugging Face item. Shortlist extraction honors the configured source hosts, robots rules, per-host pacing, and a two-MB page cap. It keeps usable snippets when full text is unavailable. Collection logs TLDR issue, Hugging Face paper-week, and DAIR.AI source failures.
 
@@ -73,7 +73,7 @@ When `publish` collects the daily digest, it atomically replaces an account-spec
 
 The paper selector checks arXiv abstracts in shortlist order. A fresh collection can retry an abstract that was unavailable when checking the morning snapshot. The writer receives the title and bounded original abstract, validates a one- or two-sentence Cantonese summary and checks that the Hong Kong date, section label, title, summary and original URL fit within 500 characters. If both drafting attempts fail validation, selection continues with the next paper. `paper-preview` and `paper-publish` share this selection, which skips papers without an arXiv link and produces no post when no draft qualifies. `paper-publish` verifies the account and shares the daily publisher's conditional claims and recovery.
 
-Bare date keys retain their daily meaning in both SQLite and R2. Non-daily posts use `<HK date>:<slot>`, with `paper` for the afternoon post and `weekly` for the Sunday digest. Paper preview reads the configured account journal without writing, and shares the publisher's exclusion rules. The account journal supplies paper deduplication across slots. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account. The current slot can proceed once another slot's container is confirmed published or terminally failed and the journal has been updated. The Mac schedules `paper-publish` at 15:00 HKT Monday through Saturday. Its LaunchAgent checks the Hong Kong weekday before starting Compose so a missed run resumed on a Sunday exits before publishing.
+Bare date keys retain their daily meaning in SQLite. Non-daily posts use `<HK date>:<slot>`, with `paper` for the afternoon post and `weekly` for the Sunday digest. Paper preview reads the configured account journal without writing, and shares the publisher's exclusion rules. The account journal supplies paper deduplication across slots. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account. The current slot can proceed once another slot's container is confirmed published or terminally failed and the journal has been updated. The Mac schedules `paper-publish` at 15:00 HKT Monday through Saturday. Its LaunchAgent checks the Hong Kong weekday before starting Compose so a missed run resumed on a Sunday exits before publishing.
 
 ## Weekly digest
 

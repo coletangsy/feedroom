@@ -75,7 +75,7 @@ class WeeklyInputsTests(TestCase):
         with (patch("feedroom.collector.FEEDS", ()), patch("feedroom.collector.GITHUB_RELEASES", ()),
               patch("feedroom.collector.paper_candidates", return_value=[]), patch("feedroom.collector.dair_entries", return_value=[]),
               patch("feedroom.collector.hn_entries") as hn, patch("feedroom.collector.tldr_entries") as tldr):
-            self.assertEqual(collect(None, 162, 150, as_of=cutoff, include_aggregators=False)["candidates"], [])
+            self.assertEqual(collect(162, 150, as_of=cutoff, include_aggregators=False)["candidates"], [])
         hn.assert_not_called()
         tldr.assert_not_called()
 
@@ -91,7 +91,7 @@ class WeeklyInputsTests(TestCase):
               patch("feedroom.collector.feed_entries", return_value=[report]),
               patch("feedroom.collector.GITHUB_RELEASES", ()),
               patch("feedroom.collector.fetch", side_effect=[json.dumps([paper]).encode(), b"[]"])):
-            result = collect(None, 48, 150, as_of=cutoff, week_start=start,
+            result = collect(48, 150, as_of=cutoff, week_start=start,
                              daily_keys={item_id(url, "")}, include_aggregators=False)
         [selected] = result["candidates"]
         self.assertEqual(selected["url"], url)
