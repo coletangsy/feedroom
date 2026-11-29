@@ -17,7 +17,7 @@ from .card_render import render_cards
 from .collector import add_arguments, collect, collect_from_args, parse_date
 from .journal import JournalError, LocalJournal, R2Journal
 from .media import MediaError, R2Media
-from .paper import load_reading, save_reading, select_paper, write_paper
+from .paper import load_reading, save_reading, select_paper
 from .publishing import deliver, used_story_keys
 from .threads import Threads, ThreadsError, threads_id
 from .weekly import daily_posts, daily_story_references, weekly_groups, weekly_window
@@ -114,7 +114,7 @@ def paper_input(now: datetime, account: str, used: set[str], provided: dict | No
     if cached is None and account:
         cached = load_reading(reading_path(account), now)
     return select_paper(cached, lambda ids: collect(None, 0, 8, as_of=now, published_ids=ids, reading_only=True),
-                        used, provided=provided is not None)
+                        used, day=now.astimezone(HKT).date().isoformat(), provided=provided is not None)
 
 
 def paper_preview_history(account: str) -> dict:
@@ -177,8 +177,7 @@ def main(argv: list[str] | None = None) -> int:
             day = now.astimezone(HKT).date().isoformat()
             used = used_story_keys(paper_preview_history(account), day)
             result = paper_input(now, account, used, provided)
-            draft = write_paper(result, used, day=day)
-            output = preview_output(result, draft, None)
+            output = preview_output(result, result["draft"], None)
             output["candidate_source"] = result["candidate_source"]
         else:
             now = datetime.now(UTC)
@@ -188,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             journal = open_journal(threads.account_id)
             if args.command == "paper-publish":
                 output = deliver(journal, threads, lambda used: paper_input(now, threads.account_id, used),
-                                 now, write=write_paper, slot="paper")
+                                 now, write=lambda result, used, day: result["draft"], slot="paper")
             else:
                 output = deliver(journal, threads, partial(collect_daily, args, reading_path(threads.account_id)), now,
                                  write=partial(write_draft, include_cards=True) if media is not None else write_draft,
