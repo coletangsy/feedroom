@@ -1,13 +1,12 @@
 # Feedroom
 
-Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵語發佈到 Threads。兩種帖文共用 `AI Threads` 主題標籤。 [AI Threads 主題](https://www.threads.com/search/?q=aithreads&serp_type=tags&hl=zh-hk) · [Threads 主題標籤](https://developers.facebook.com/documentation/threads/posts#topic-tags)
+Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵語發佈到 Threads。帖文使用 `AI Threads` 主題標籤。 [AI Threads 主題](https://www.threads.com/search/?q=aithreads&serp_type=tags&hl=zh-hk) · [Threads 主題標籤](https://developers.facebook.com/documentation/threads/posts#topic-tags)
 
 ## Threads 帖文與範例
 
 | 帖文 | 香港時間 | 讀者會看到甚麼 |
 | --- | --- | --- |
 | [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
-| [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文、一至兩句粵語摘要同原文連結 |
 
 ### 每日 AI 摘要
 
@@ -29,23 +28,9 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 
 > WorldCrafter 學習可相機查詢嘅隱式 3D 記憶，將歷史觀察壓縮成目標視角 token，再配合近期時序上下文同少步蒸餾，支援由單張圖或文字提示串流探索場景。
 
-### 今日讀一篇
-
-純文字帖文依次顯示香港日期、欄目名、論文標題、粵語摘要及 arXiv 連結。摘要從原文交代研究問題、方法或發現。以下為 2026 年 11 月 29 日生成的預覽。
-
-```text
-2026-11-29
-今日讀一篇
-Benchmark Radar: A Living Database and Search Engine for AI Benchmarks and Evaluation
-針對研究者同開發者難以尋找相關評估、定位benchmark數據集同代碼，以及理解分數背後設定嘅問題，作者提出Benchmark Radar呢個持續更新嘅資料庫同搜尋引擎，結合每日發現同可搜尋目錄，並保留來源引用，方便查閱候選benchmark同評估證據。
-https://arxiv.org/abs/2609.11115
-```
-
-[Benchmark Radar 原文](https://arxiv.org/abs/2609.11115)
-
 ## 架構
 
-![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
+![Feedroom 架構圖，顯示本機排程、每日摘要、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
 
 本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。 [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
 
@@ -122,19 +107,6 @@ docker compose run --rm feedroom publish
 
 上述純文字發佈會先核對 token 帳戶，並以執行當日的香港日期撰稿。草稿通過驗證後，程式建立附有主題標籤的純文字 Threads container，省略連結附件與 AI 自我揭露欄位，待它就緒才發佈。Meta 仍可自行加上 AI 標籤。同一時段已有帖文會回傳 `already_published`，無合適消息則跳過。若發佈回應中斷，重跑會先查原 container 和帳戶帖文。狀態仍不明時會暫停新發佈。 [Meta 發佈流程](https://developers.facebook.com/documentation/threads/posts) · [Meta 發佈狀態](https://developers.facebook.com/documentation/threads/troubleshooting)
 
-### 下午「今日讀一篇」
-
-日更收集後會把 `reading` 清單保存在 Compose 的 `threads-state` volume。下午優先用同一帳戶、同一香港日期的清單，按原有排序找一篇能讀到 arXiv 原文摘要的論文。若草稿驗證後仍無法放入合格摘要，便試下一篇。清單缺失、過期或沒有合適論文時，會重新收集 Hugging Face Daily Papers 和 DAIR.AI，並可再試一次快照中未讀到的摘要。可從任一來源選題，但原文連結必須指向 arXiv 論文頁。發佈時按帳戶歷史排除已刊出的論文，沒有合資格論文便跳過。
-
-先用 Docker 預覽並核對選題、粵語摘要、原文連結和字數。預覽需要 OpenRouter 設定。若已配置 `THREADS_ACCOUNT_ID`，預覽會嘗試讀取該帳戶的候選快照，並唯讀核對已配置的 SQLite 或 R2 發佈紀錄。輸出的 `candidate_source` 會標示用快照 `cached` 或重新收集 `fresh`。
-
-```sh
-docker compose --env-file .env build feedroom
-docker compose --env-file .env run --rm feedroom paper-preview
-```
-
-Mac 星期一至六 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publish`，與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。
-
 ### 主機排程與發佈紀錄
 
 現行 Mac 以香港時間運行 LaunchAgent。主機須保持開機，Docker Desktop 須已啟動。各任務在 `desktop-linux` context 使用同一個 `feedroom` Compose project、`cards` profile 和 `.env`。輸出及錯誤紀錄在 `~/Library/Logs/Feedroom/`。
@@ -142,18 +114,16 @@ Mac 星期一至六 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publis
 | 香港時間 | Compose 服務及指令 | 截至 v00003 的 Mac 排程 |
 | --- | --- | --- |
 | 每日 09:30 | `feedroom-cards publish --with-cards` | `local.feedroom.publish` 已載入 |
-| 星期一至六 15:00 | `feedroom-cards paper-publish` | `local.feedroom.paper` 已載入 |
 
-論文排程的 `StartCalendarInterval` 用 `Weekday` 1–6。LaunchAgent 執行前亦會核對香港日期，避免 Mac 在星期日喚醒時補跑錯過的論文摘要。若主機已載入週日 18:00 的 `weekly-publish`，停用該任務。
+若主機已載入星期一至六 15:00 的 `paper-publish`，或週日 18:00 的 `weekly-publish`，停用該任務。
 
 在其他主機使用 cron 時，把以下 UTC 範例的路徑換成實際 checkout 和 Docker 路徑。
 
 ```cron
 30 1 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards publish --with-cards
-0 7 * * 1-6 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
 ```
 
-Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳戶的 `/data/reading-<帳戶 ID>.json`。每個帳戶在同一香港日期及時段最多發佈一次。搬遷主機前先備份 volume，切換排程前先處理未確認的發佈，並確認新環境讀到同一份歷史。每個帳戶的每個時段只啟用一個觸發器。
+Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3`。每個帳戶在同一香港日期最多發佈一次。搬遷主機前先備份 volume，切換排程前先處理未確認的發佈，並確認新環境讀到同一份歷史。每個帳戶只啟用一個觸發器。
 
 ### 發版
 
@@ -164,7 +134,7 @@ Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳�
 
 ### 本機 Docker 映像政策
 
-更新前用 `launchctl print "gui/$(id -u)/local.feedroom.publish"` 和 `launchctl print "gui/$(id -u)/local.feedroom.paper"` 核對 Mac 已載入的每日及論文任務。若已載入週報 LaunchAgent，先停用它。待工作結束後再切換映像。若另有時段排程使用 `feedroom` 服務，按實際 Compose 設定更新它的 `runtime` target，並用 `--help` 驗證該服務。
+更新前用 `launchctl print "gui/$(id -u)/local.feedroom.publish"` 核對 Mac 已載入的每日任務。若已載入論文或週報 LaunchAgent，先停用它。待工作結束後再切換映像。若另有時段排程使用 `feedroom` 服務，按實際 Compose 設定更新它的 `runtime` target，並用 `--help` 驗證該服務。
 
 排程主機在 `.env` 使用明確的版本，例如 `FEEDROOM_CARDS_IMAGE=feedroom-cards:v00001`。未設定這項變數時，Compose 會繼續使用以 project 命名的映像。從舊版遷移時，可沿用現有映像，待正式版本通過驗證再設定 `.env`。
 

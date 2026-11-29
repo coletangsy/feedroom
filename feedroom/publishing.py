@@ -1,7 +1,7 @@
 """Coordinate a single public post per account, Hong Kong date and slot."""
 
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
@@ -131,14 +131,11 @@ def used_story_keys(posts: dict, day: str) -> set[str]:
     return keys
 
 
-def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot: str = "daily",
-            scheduled_day: date | None = None) -> dict:
-    if slot not in {"daily", "paper"}:
-        raise ValueError(f"Unknown publishing slot: {slot}")
+def deliver(journal, threads, collect, now: datetime, *, write, media=None) -> dict:
     run_day = now.astimezone(HKT).date()
-    day = (scheduled_day or run_day).isoformat()
+    day = run_day.isoformat()
     # Bare dates are the original daily keys and remain resumable in place.
-    post_key = day if slot == "daily" else f"{day}:{slot}"
+    post_key = day
     result = None
     draft = None
     written_for = None
@@ -156,11 +153,11 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
                     media_match["media_type"] = "IMAGE" if len(cards) == 1 else "CAROUSEL_ALBUM"
                 post_id = threads.find_post(post["text"], post["prepared_at"], link_attachment=attachment, **media_match)
                 record_publication(journal, threads, pending, post_id)
-                if pending == post_key or (slot == "daily" and ":" not in pending):
+                if pending == post_key or ":" not in pending:
                     return {"status": "reconciled", "day": pending.partition(":")[0], "post_id": post_id}
             elif status in {"ERROR", "EXPIRED"}:
                 saved = journal.write({**posts, pending: {**post, "status": "failed", "reason": status}}, revision)
-                if saved and pending.partition(":")[2] == post_key.partition(":")[2]:
+                if saved and ":" not in pending:
                     raise ThreadsError(f"Threads container for {pending} ended in {status}.")
             else:
                 raise ThreadsError(f"Publication for {pending} is unresolved. The existing container must be checked before sending again.")

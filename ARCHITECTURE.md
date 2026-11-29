@@ -2,7 +2,7 @@
 
 ## Purpose and boundary
 
-Feedroom is an installable Python package for a daily Hong Kong-dated AI and data-science digest and an afternoon paper summary on Threads. The daily digest aims for five or six one-line headline bullets, with six as the hard maximum. The workflow may produce fewer bullets, `no_story`, or `collection_incomplete` when distinct supported events, usable evidence, or the Threads length limit do not allow a complete draft. The collector and source helpers provide inputs. The CLI builds previews or runs an explicit publication. Mac LaunchAgents trigger the active Compose jobs.
+Feedroom is an installable Python package for a daily Hong Kong-dated AI and data-science digest on Threads. The daily digest aims for five or six one-line headline bullets, with six as the hard maximum. The workflow may produce fewer bullets, `no_story`, or `collection_incomplete` when distinct supported events, usable evidence, or the Threads length limit do not allow a complete draft. The collector and source helpers provide inputs. The CLI builds previews or runs an explicit publication. Mac LaunchAgents trigger the active Compose jobs.
 
 ![Feedroom architecture from local schedules and source evidence to the shared SQLite journal, R2 card media and Threads](docs/diagrams/feedroom-architecture.png)
 
@@ -13,7 +13,6 @@ Feedroom is an installable Python package for a daily Hong Kong-dated AI and dat
 | Post | Reader-facing output | Example |
 | --- | --- | --- |
 | Daily AI digest | Hong Kong date, up to six headline bullets, and one card per story on the scheduled run | [Published daily digest](README.md#每日-ai-摘要) |
-| Afternoon paper | A text post with one arXiv title, a short Cantonese summary and the original paper link | [Paper preview](README.md#今日讀一篇) |
 
 ## Current deployment
 
@@ -22,7 +21,6 @@ As of v00003 (2026-11-29), the Mac uses Docker Desktop's `desktop-linux` context
 | Hong Kong time | Compose service and command | Mac LaunchAgent |
 | --- | --- | --- |
 | Daily 09:30 | `feedroom-cards publish --with-cards` | Loaded as `local.feedroom.publish` |
-| Monday–Saturday 15:00 | `feedroom-cards paper-publish` | Loaded as `local.feedroom.paper` |
 
 The Mac keeps its publication journal in SQLite and uses Cloudflare R2 for private card media. The optional Workers and Containers deployment is defined in `cloudflare.config.ts` and `deployment/cloudflare.mjs`. The checked Cloudflare account had no `feedroom-daily` Worker. The optional Worker defaults to preview and supports daily text publication with a separate R2 journal in publish mode. See the [Cloudflare setup](README.md#選用的-cloudflare-workerscontainers) for build and migration details.
 
@@ -58,17 +56,10 @@ Card publishing uses a private R2 bucket with separate credentials for media. Ea
 
 ## Delivery boundary
 
-- Source preview runs without credentials. Editorial previews require the OpenRouter key and model. Paper preview can read journal history without Threads credentials. Posting additionally requires the Threads credentials.
+- Source preview runs without credentials. Editorial previews require the OpenRouter key and model. Posting additionally requires the Threads credentials.
 - `feedroom publish` verifies the Threads account and conditionally claims the Hong Kong run date. Account verification retries network failures twice, after delays of two and five seconds. The journal retains the lead candidate and title IDs, related IDs, and ordered source URLs for each selected digest, so later runs can exclude already-used stories. The publishing run uses those IDs to exclude published papers before keeping up to eight reading candidates.
 - Text runs create a text container. Card runs create a single-image or carousel container. Each post uses `topic_tag=AI Threads` and omits the link attachment and AI self-disclosure field. The publisher saves the container ID in the journal and waits for the container to become ready. It records `publishing` with a conditional write before submitting the post. A later run checks the existing container and searches pages of account posts for a unique match. An unresolved result holds further publishing. Duplicate container creation under contention is safe because only the recorded container may be published.
 - After a publish or recovery succeeds, the publisher saves the confirmed post ID and marks the record published. It then reads the Threads media `timestamp` and conditionally fills `published_at` for the same ID. If the metadata request fails, the timestamp stays unknown and the confirmed publication remains recorded.
 - Local Docker Compose passes `.env` values to the container and keeps the SQLite journal at `/data/threads.sqlite3` in the named `threads-state` volume. Preview commands keep output local. Scheduled and manually invoked publish commands verify the account and use conditional journal writes before sending a post.
+- Bare date keys retain their daily meaning in both SQLite and R2. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account.
 - Recovery matches the exact post text and also checks the attachment URL for older containers that recorded a lead `source_url` as their attachment. Existing entries can be reused as-is. A missing or ambiguous Threads response remains unresolved until a later run can identify the recorded container and unique post.
-
-## Afternoon paper
-
-When `publish` collects the daily digest, it atomically replaces an account-specific `reading-<account>.json` alongside the SQLite journal on the Compose volume. The snapshot contains the ordered `reading` shortlist and any paper-source collection errors. The afternoon job accepts the snapshot for the same Hong Kong date if its collection time is at or before the run. Missing, unreadable or exhausted snapshots fall back to the same paper ranking and shortlist with only the Hugging Face and DAIR.AI discovery sources enabled. Journal IDs are checked at selection time because the morning digest can publish a paper after the snapshot is saved.
-
-The paper selector checks arXiv abstracts in shortlist order. A fresh collection can retry an abstract that was unavailable when checking the morning snapshot. The writer receives the title and bounded original abstract, validates a one- or two-sentence Cantonese summary and checks that the Hong Kong date, section label, title, summary and original URL fit within 500 characters. If both drafting attempts fail validation, selection continues with the next paper. `paper-preview` and `paper-publish` share this selection, which skips papers without an arXiv link and produces no post when no draft qualifies. `paper-publish` verifies the account and shares the daily publisher's conditional claims and recovery.
-
-Bare date keys retain their daily meaning in both SQLite and R2. The afternoon post uses `<HK date>:paper`. Paper preview reads the configured account journal without writing, and shares the publisher's exclusion rules. The account journal supplies paper deduplication across slots. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account. The current slot can proceed once another slot's container is confirmed published or terminally failed and the journal has been updated. The Mac schedules `paper-publish` at 15:00 HKT Monday through Saturday. Its LaunchAgent checks the Hong Kong weekday before starting Compose so a missed run resumed on a Sunday exits before publishing.
