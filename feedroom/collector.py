@@ -10,8 +10,6 @@ import html
 import io
 import json
 import re
-import sys
-import tempfile
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -21,7 +19,6 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from http.client import HTTPException
-from pathlib import Path
 from typing import Any
 
 from .http import NoRedirect
@@ -29,7 +26,6 @@ from .http import NoRedirect
 
 LOOKBACK_HOURS = 36
 READING_LOOKBACK_DAYS = 90
-STATE_DAYS = 14
 SNIPPET_LENGTH = 1200
 USER_AGENT = "feedroom/0.1 (+https://github.com/coletangsy/feedroom)"
 SCOPED_TERMS = (
@@ -397,51 +393,13 @@ def github_entries(name: str, repository: str) -> list[dict[str, str]]:
     } for release in payload if not release.get("draft")]
 
 
-def load_state(path: Path, now: datetime) -> set[str]:
-    if not path.exists():
-        return set()
-    try:
-        payload = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return set()
-    cutoff = now - timedelta(days=STATE_DAYS)
-    return {entry["id"] for entry in payload.get("items", []) if entry.get("id") and (seen_at := parse_date(entry.get("seen_at"))) and seen_at >= cutoff}
-
-
-def save_seen(path: Path, ids: list[str], now: datetime) -> None:
-    existing = []
-    if path.exists():
-        try:
-            existing = json.loads(path.read_text()).get("items", [])
-        except (OSError, json.JSONDecodeError):
-            pass
-    cutoff = now - timedelta(days=STATE_DAYS)
-    retained = [entry for entry in existing if entry.get("id") and (seen_at := parse_date(entry.get("seen_at"))) and seen_at >= cutoff and entry["id"] not in ids]
-    retained.extend({"id": value, "seen_at": now.isoformat().replace("+00:00", "Z")} for value in ids)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
-        json.dump({"items": retained}, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-        temporary = Path(handle.name)
-    temporary.replace(path)
-
-
-def selected_ids(path: Path) -> list[str]:
-    payload = json.loads(path.read_text())
-    values = payload.get("selected_ids", []) if isinstance(payload, dict) else payload
-    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
-        raise ValueError("expected a JSON list of IDs or an object with selected_ids")
-    return values
-
-
 def collect(
-    state_path: Path | None, lookback_hours: int, max_items: int, reading_lookback_days: int = READING_LOOKBACK_DAYS,
+    lookback_hours: int, max_items: int, reading_lookback_days: int = READING_LOOKBACK_DAYS,
     *, as_of: datetime | None = None, published_ids: Set[str] = frozenset(), include_aggregators: bool = True,
 ) -> dict[str, Any]:
     now = as_of or datetime.now(UTC)
     cutoff = now - timedelta(hours=lookback_hours)
     reading_cutoff = now - timedelta(days=reading_lookback_days)
-    seen = load_state(state_path, now) if state_path is not None else set()
     errors: list[dict[str, str]] = []
     raw_candidates: list[dict[str, Any]] = []
 
@@ -507,7 +465,7 @@ def collect(
     known_titles: set[str] = set()
     known_ids: set[str] = set()
     for item in sorted(raw_candidates, key=rank):
-        if item["id"] in seen or item["id"] in known_ids or item["title_id"] in seen or item["title_id"] in known_titles:
+        if item["id"] in known_ids or item["title_id"] in known_titles:
             continue
         if item["score"] < 4:
             continue
@@ -532,15 +490,12 @@ def collect(
             "reading_lookback_days": reading_lookback_days, "candidates": ordered[:max_items], "collection_errors": errors}
 
 
-def add_arguments(parser: argparse.ArgumentParser, *, legacy: bool = False, replay: bool = True) -> None:
-    parser.add_argument("--state", type=Path, default=Path("state/ai_news_seen.json"))
+def add_arguments(parser: argparse.ArgumentParser, *, replay: bool = True) -> None:
     parser.add_argument("--lookback-hours", type=int, default=LOOKBACK_HOURS)
     parser.add_argument("--reading-lookback-days", type=int, default=READING_LOOKBACK_DAYS)
     parser.add_argument("--max-items", type=int, default=40)
     if replay:
         parser.add_argument("--as-of", help="ISO timestamp or date at 08:00 Hong Kong time.")
-    if legacy:
-        parser.add_argument("--mark-seen", type=Path, metavar="JSON")
 
 
 def collect_from_args(args: argparse.Namespace, *, published_ids: Set[str] = frozenset()) -> dict[str, Any]:
@@ -548,23 +503,14 @@ def collect_from_args(args: argparse.Namespace, *, published_ids: Set[str] = fro
     as_of = parse_date(value)
     if value and as_of is None:
         raise ValueError("--as-of must be an ISO date or timestamp.")
-    return collect(args.state, args.lookback_hours, args.max_items, args.reading_lookback_days,
+    return collect(args.lookback_hours, args.max_items, args.reading_lookback_days,
                    as_of=as_of, published_ids=published_ids)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    add_arguments(parser, legacy=True)
+    add_arguments(parser)
     args = parser.parse_args()
-    if args.mark_seen:
-        try:
-            ids = selected_ids(args.mark_seen)
-            save_seen(args.state, ids, datetime.now(UTC))
-        except (OSError, ValueError, json.JSONDecodeError) as error:
-            print(f"Cannot update seen state: {error}", file=sys.stderr)
-            return 1
-        print(json.dumps({"marked_seen": len(ids)}, ensure_ascii=False))
-        return 0
     print(json.dumps(collect_from_args(args), ensure_ascii=False, indent=2))
     return 0
 
