@@ -5,6 +5,7 @@
 ### Changed
 
 - Keep the existing scheduler image through activation checks, then remove it and any old rollback tags once the new release is verified.
+- Update the architecture diagram and runbook for the Mac schedules, the staged Sunday digest, and Cloudflare R2 card storage.
 
 ## [v00003] - 2026-11-29
 

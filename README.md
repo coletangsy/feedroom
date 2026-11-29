@@ -1,6 +1,6 @@
 # Feedroom
 
-Feedroom 每天為指定 Threads 帳戶整理一篇 AI 與資料科學摘要。第一行是香港日期（`YYYY-MM-DD`），接着用香港粵語逐行列出五至六則短標題，每篇最多六項。來源證據不足或受 500 字元上限所限時，可以少於五項。 [Threads 發佈規格](https://developers.facebook.com/documentation/threads/posts)
+Feedroom 在本機 Mac 排程整理 AI 與資料科學摘要，並發佈至指定 Threads 帳戶。每日摘要第一行是香港日期（`YYYY-MM-DD`），接着用香港粵語逐行列出五至六則短標題，每篇最多六項。來源證據不足或受 500 字元上限所限時，可以少於五項。另有下午論文摘要及可選用的週日週報。 [Threads 發佈規格](https://developers.facebook.com/documentation/threads/posts)
 
 ```text
 2026-11-19
@@ -15,20 +15,9 @@ Feedroom 每天為指定 Threads 帳戶整理一篇 AI 與資料科學摘要。�
 
 ## 架構
 
-```mermaid
-flowchart TD
-    Local["本機 Docker Compose<br/>手動執行或主機排程"] --> CLI["Feedroom CLI"]
-    Cloud["Cloudflare Cron<br/>容器（選用）"] --> CLI
-    CLI --> Collect["收集、評分及去重"]
-    Sources["RSS、官方文章、論文與 releases"] --> Collect
-    Collect --> Group["候選項目及事件分組"]
-    Group -->|來源標題| Preview["預覽 JSON"]
-    Group -->|來源證據| Write["OpenRouter 撰稿<br/>標題與字數驗證"]
-    Write -->|編輯預覽| Preview
-    Write -->|發佈| Publish["Threads 發佈及復原"]
-    Publish -->|讀寫發佈紀錄| Journal[("SQLite（本機）<br/>R2（選用）")]
-    Publish --> Post["Threads 帖文<br/>香港日期與最多六則標題"]
-```
+![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、週報、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
+
+本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。 [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
 
 ## 本機 Docker
 
@@ -71,7 +60,7 @@ docker run --rm --init --ipc=host --network none \
   feedroom-cards:preview preview --candidates /fixtures/cards.json --cards-dir /output/cards-docker
 ```
 
-### 每週 AI 摘要預覽
+### 每週 AI 摘要
 
 `weekly-preview` 以香港時間週一 00:00 至指定截稿時間試排選題。SQLite 紀錄中，實際在期內發佈的日更可以納入，原文早於本週亦可。週報最多三則，其中最多一則可從本週發佈的原文補選。只有日期的來源按香港日曆日比較。缺少 Threads 發佈時間的舊紀錄視為時間未確認。Hacker News 提交時間及 TLDR、DAIR.AI 的週刊日期均無法確認原文日期。
 
@@ -84,7 +73,7 @@ feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
   --daily-journal state/threads.sqlite3 --cards-dir build/weekly-2026-11-22
 ```
 
-週日 18:00 HKT 用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預設截稿固定為當日 18:00 HKT。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。空週會跳過。
+週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預定時段及預設截稿均為週日 18:00 HKT。現行 Mac 排程已備妥週報設定，待下午論文摘要驗收後啟用。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。空週會跳過。
 
 ### 用 R2 發佈圖卡
 
@@ -116,7 +105,7 @@ docker compose --profile cards run --rm feedroom-cards publish --with-cards
 docker compose run --rm feedroom publish
 ```
 
-發佈會先核對 token 帳戶，並以執行當日的香港日期撰稿。草稿通過驗證後，程式建立附有主題標籤的純文字 Threads container，省略連結附件與 AI 自我揭露欄位，待它就緒才發佈。Meta 仍可自行加上 AI 標籤。同一時段已有帖文會回傳 `already_published`，無合適消息則跳過。若發佈回應中斷，重跑會先查原 container 和帳戶帖文。狀態仍不明時會暫停新發佈。 [Meta 發佈流程](https://developers.facebook.com/documentation/threads/posts) · [Meta 發佈狀態](https://developers.facebook.com/documentation/threads/troubleshooting)
+上述純文字發佈會先核對 token 帳戶，並以執行當日的香港日期撰稿。草稿通過驗證後，程式建立附有主題標籤的純文字 Threads container，省略連結附件與 AI 自我揭露欄位，待它就緒才發佈。Meta 仍可自行加上 AI 標籤。同一時段已有帖文會回傳 `already_published`，無合適消息則跳過。若發佈回應中斷，重跑會先查原 container 和帳戶帖文。狀態仍不明時會暫停新發佈。 [Meta 發佈流程](https://developers.facebook.com/documentation/threads/posts) · [Meta 發佈狀態](https://developers.facebook.com/documentation/threads/troubleshooting)
 
 ### 下午「今日讀一篇」
 
@@ -129,16 +118,25 @@ docker compose --env-file .env build feedroom
 docker compose --env-file .env run --rm feedroom paper-preview
 ```
 
-確認預覽後，用下文同一主機、Docker context、Compose project 和 `.env` 排程執行 `feedroom paper-publish`，讓日更和下午任務共用快照及發佈紀錄。
+Mac 的 15:00 HKT 排程透過 Compose 執行 `feedroom-cards paper-publish`，與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。
 
 ### 主機排程與發佈紀錄
 
-試帖確認後，由本機主機排程呼叫 Compose，並保留輸出及錯誤紀錄。排程時主機需開機，Docker 服務需已啟動。以下 UTC 主機範例對應香港時間日更 08:00、論文 15:00 和週日週報 18:00。Mac 的 LaunchAgent 按主機香港時間執行，日更為 09:30。使用其他主機時區請換算時間，並換入實際 checkout 和 Docker 路徑。若仍有 Sunday Notes 觸發器，在切換週報時停用。
+現行 Mac 以香港時間運行 LaunchAgent。主機須保持開機，Docker Desktop 須已啟動。各任務在 `desktop-linux` context 使用同一個 `feedroom` Compose project、`cards` profile 和 `.env`。輸出及錯誤紀錄在 `~/Library/Logs/Feedroom/`。
+
+| 香港時間 | Compose 服務及指令 | 截至 v00003 的 Mac 排程 |
+| --- | --- | --- |
+| 每日 09:30 | `feedroom-cards publish --with-cards` | `local.feedroom.publish` 已載入 |
+| 每日 15:00 | `feedroom-cards paper-publish` | `local.feedroom.paper` 已載入 |
+| 週日 18:00 | `feedroom-cards weekly-publish` | 設定已備妥，待 [#24](https://github.com/coletangsy/feedroom/issues/24) 驗收後載入 |
+
+在其他主機使用 cron 時，把以下 UTC 範例的路徑換成實際 checkout 和 Docker 路徑。啟用週報時，如仍有 Sunday Notes 觸發器，先停用該觸發器。
 
 ```cron
-0 0 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm feedroom-cards publish --with-cards
-0 7 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm feedroom-cards paper-publish
-0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm feedroom-cards weekly-publish
+30 1 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards publish --with-cards
+0 7 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
+# 啟用週報後加入以下排程。
+# 0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards weekly-publish
 ```
 
 Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳戶的 `/data/reading-<帳戶 ID>.json`。每個帳戶在同一香港日期及時段最多發佈一次。搬遷主機前先備份 volume，切換排程前先處理未確認的發佈，並確認新環境讀到同一份歷史。每個帳戶的每個時段只啟用一個觸發器。
@@ -152,7 +150,7 @@ Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳�
 
 ### 本機 Docker 映像政策
 
-Mac LaunchAgent `local.feedroom.publish` 在香港時間 09:30 用 `desktop-linux`、Compose project `feedroom` 和 `.env` 執行 `feedroom-cards publish --with-cards`。更新前先用 `launchctl print "gui/$(id -u)/local.feedroom.publish"` 確認實際服務，並在發佈工作結束後切換映像。若另有時段排程使用 `feedroom` 服務，按實際 Compose 設定更新它的 `runtime` target，並用 `--help` 驗證該服務。
+更新前用 `launchctl print "gui/$(id -u)/local.feedroom.publish"` 和 `launchctl print "gui/$(id -u)/local.feedroom.paper"` 核對 Mac 已載入的每日及論文任務。如果已啟用週報，一併核對其 LaunchAgent。待工作結束後再切換映像。若另有時段排程使用 `feedroom` 服務，按實際 Compose 設定更新它的 `runtime` target，並用 `--help` 驗證該服務。
 
 排程主機在 `.env` 使用明確的版本，例如 `FEEDROOM_CARDS_IMAGE=feedroom-cards:v00001`。未設定這項變數時，Compose 會繼續使用以 project 命名的映像。從舊版遷移時，可沿用現有映像，待正式版本通過驗證再設定 `.env`。
 
@@ -235,13 +233,15 @@ node --test tests/cloudflare.test.mjs
 
 原有 `python3 scripts/ai_news_collect.py` 仍可用於手動收集。其 `--mark-seen` 管理獨立的 14 日已讀紀錄。
 
-## Cloudflare（選用）
+## 選用的 Cloudflare Workers／Containers
 
-`cloudflare.config.ts` 透過 Cloudflare Containers 和 Cron Triggers 在每日 08:00 HKT 執行同一映像。部署需 Cloudflare Workers Paid、Docker 和 Node.js 24.22 或同系列更新版本。用 `npm ci` 安裝指定的 CLI，再執行 `npx cf build` 檢查建置。`npx cf deploy` 的排程預設執行 `preview`。 [Cloudflare CLI](https://developers.cloudflare.com/cf/projects/) · [Cloudflare 排程容器](https://developers.cloudflare.com/containers/examples/cron/)
+現行排程由本機 Mac 執行，Cloudflare R2 提供圖卡儲存。Repo 保留選用的 Workers／Containers 設定。截至 v00003（2026-11-29），已核對的 Cloudflare 帳戶沒有 `feedroom-daily` Worker。
 
-Cloudflare Vite plugin 會用 `cloudflare-build/…/feedroom-daily-base:…` 為本機建置產物加標籤。Cloudflare 的建置輸出會記錄這個標籤，供 `npx cf deploy --prebuilt` 讀取。本機排程使用 `feedroom-cards:vXXXXX`，其換版清理只涵蓋被取代的排程映像。
+選用設定 `cloudflare.config.ts` 使用 Dockerfile 的 `runtime` target。若部署，Cron Trigger 會在每日 08:00 HKT 執行 `preview`。部署需 Cloudflare Workers Paid、Docker 和 Node.js 24.22 或同系列更新版本。用 `npm ci` 安裝指定的 CLI，再執行 `npx cf build` 檢查建置。 [Cloudflare CLI](https://developers.cloudflare.com/cf/projects/) · [Cloudflare 排程容器](https://developers.cloudflare.com/containers/examples/cron/)
 
-要在 Cloudflare 發佈，準備私人 R2 bucket，以及只限該 bucket 的 Object Read & Write 憑證。在 Worker Settings → Variables and Secrets 設定兩項 OpenRouter 變數、兩項 Threads 變數及 `FEEDROOM_R2_ACCOUNT_ID`、`FEEDROOM_R2_BUCKET`、`FEEDROOM_R2_ACCESS_KEY_ID`、`FEEDROOM_R2_SECRET_ACCESS_KEY`，再執行 `npx cf deploy --mode publish`。發佈歷史會保存於 `threads/<Threads account ID>.json`，跨容器休眠保留。 [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [R2 憑證](https://developers.cloudflare.com/r2/api/tokens/) · [Cloudflare 部署模式](https://developers.cloudflare.com/cf/projects/)
+`npx cf build` 只在本機建置，Docker 標籤格式為 `cloudflare-build/…/feedroom-daily-base:…`。驗證完成後，可移除確定未被容器使用的建置映像。若已移除建置輸出引用的映像，執行 `npx cf deploy --prebuilt` 前須重新建置。
+
+如日後切換到 Cloudflare，每日純文字發佈需另備私人 R2 發佈紀錄 bucket，以及只限該 bucket 的 Object Read & Write 憑證。在 Worker Settings → Variables and Secrets 設定兩項 OpenRouter 變數、兩項 Threads 變數及 `FEEDROOM_R2_ACCOUNT_ID`、`FEEDROOM_R2_BUCKET`、`FEEDROOM_R2_ACCESS_KEY_ID`、`FEEDROOM_R2_SECRET_ACCESS_KEY`，再執行 `npx cf deploy --mode publish`。發佈歷史會保存於 `threads/<Threads account ID>.json`，跨容器休眠保留。 [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [R2 憑證](https://developers.cloudflare.com/r2/api/tokens/) · [Cloudflare 部署模式](https://developers.cloudflare.com/cf/projects/)
 
 計劃日後切換 Cloudflare 時，可在本機首次正式發佈前把四項 R2 變數填入 `.env`，讓兩個環境沿用同一份紀錄。若本機已有 SQLite 歷史，先備份及遷移，再啟用新排程。
 
