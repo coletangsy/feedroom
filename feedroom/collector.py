@@ -356,25 +356,6 @@ def in_window(value: str, cutoff: datetime, as_of: datetime) -> bool:
     return published >= cutoff
 
 
-def in_calendar_window(value: str, start: datetime | None, as_of: datetime) -> bool:
-    published = parse_date(value)
-    if published is None:
-        return False
-    if value == published.date().isoformat():
-        return published.date() <= as_of.date() and (start is None or start.date() <= published.date())
-    return published <= as_of and (start is None or start <= published)
-
-
-def matches_daily(item: dict[str, Any], keys: Set[str]) -> bool:
-    return bool(keys) and not keys.isdisjoint((item["id"], title_id(item["title"])))
-
-
-def in_weekly_window(
-    item: dict[str, Any], start: datetime, as_of: datetime, daily_keys: Set[str],
-) -> bool:
-    return in_calendar_window(item["published_at"], None if matches_daily(item, daily_keys) else start, as_of)
-
-
 def candidate(source: str, title: str, url: str, published_at: str, summary: str, score: int, **extra: Any) -> dict[str, Any] | None:
     published = parse_date(published_at)
     if not title or not is_article_url(url) or not published:
@@ -466,7 +447,7 @@ def selected_ids(path: Path) -> list[str]:
 def collect(
     state_path: Path | None, lookback_hours: int, max_items: int, reading_lookback_days: int = READING_LOOKBACK_DAYS,
     *, as_of: datetime | None = None, published_ids: Set[str] = frozenset(), include_aggregators: bool = True,
-    week_start: datetime | None = None, daily_keys: Set[str] = frozenset(), reading_only: bool = False,
+    reading_only: bool = False,
 ) -> dict[str, Any]:
     now = as_of or datetime.now(UTC)
     cutoff = now - timedelta(hours=lookback_hours)
@@ -477,7 +458,7 @@ def collect(
 
     def add_feed_entries(feed: Feed, entries: list[dict[str, str]]) -> None:
         for entry in entries:
-            if week_start is None and not in_window(entry["published_at"], cutoff, now):
+            if not in_window(entry["published_at"], cutoff, now):
                 continue
             score = score_item(entry["title"], entry["url"], entry["summary"], feed.weight)
             if score is not None:
@@ -512,18 +493,14 @@ def collect(
         try:
             for entry in github_entries(name, repository):
                 score = score_item(entry["title"], entry["url"], entry["summary"], 4, github_release=True)
-                if score is not None and (week_start is not None or in_window(entry["published_at"], cutoff, now)):
+                if score is not None and in_window(entry["published_at"], cutoff, now):
                     item = candidate(name, entry["title"], entry["url"], entry["published_at"], entry["summary"], score, section="latest", tags=["github-release"])
                     if item:
                         raw_candidates.append(item)
         except Exception as error:
             errors.append({"source": name, "error": str(error)[:300]})
 
-    paper_start = reading_cutoff
-    if week_start is not None:
-        # A confirmed daily post can carry a paper over from the previous listing.
-        paper_start = week_start - timedelta(days=7) if daily_keys else week_start
-    raw_candidates.extend(paper_candidates(paper_start, now, errors, filter_dates=week_start is None))
+    raw_candidates.extend(paper_candidates(reading_cutoff, now, errors, filter_dates=True))
     if include_aggregators:
         try:
             for entry in dair_entries(reading_cutoff, now):
@@ -534,14 +511,8 @@ def collect(
                     raw_candidates.append(item)
         except (OSError, ValueError) as error:
             errors.append({"source": DAIR_AI_PAPERS.name, "error": str(error)[:300]})
-    listed_daily_links = set()
-    if week_start is not None:
-        listed_daily_links = {item["url"] for item in raw_candidates if matches_daily(item, daily_keys)}
-        raw_candidates = [item for item in raw_candidates if in_weekly_window(item, week_start, now, daily_keys)]
-
     def rank(item: dict[str, Any]) -> tuple:
-        return (not matches_daily(item, daily_keys), item["section"] != "latest",
-                -item.get("upvotes", 0), -item["score"], item["published_at"])
+        return (item["section"] != "latest", -item.get("upvotes", 0), -item["score"], item["published_at"])
 
     deduplicated: list[dict[str, Any]] = []
     known_titles: set[str] = set()
@@ -549,32 +520,27 @@ def collect(
     for item in sorted(raw_candidates, key=rank):
         if item["id"] in seen or item["id"] in known_ids or item["title_id"] in seen or item["title_id"] in known_titles:
             continue
-        if item["score"] < 4 and not matches_daily(item, daily_keys):
+        if item["score"] < 4:
             continue
         known_titles.add(item["title_id"])
         known_ids.add(item["id"])
         deduplicated.append(item)
-    daily = [item for item in deduplicated if matches_daily(item, daily_keys)]
-    other = [item for item in deduplicated if not matches_daily(item, daily_keys)]
-    latest = [item for item in other if item["section"] == "latest"]
+    latest = [item for item in deduplicated if item["section"] == "latest"]
     eligible_reading = [
-        item for item in other
+        item for item in deduplicated
         if item["section"] == "reading" and published_ids.isdisjoint((item["id"], item["title_id"]))
     ]
     curated = [item for item in eligible_reading if item["source"] == DAIR_AI_PAPERS.name]
     popular = [item for item in eligible_reading if item["source"] != DAIR_AI_PAPERS.name]
     reading = [*popular[:1], *curated[:1], *popular[1:], *curated[1:]][:8]
-    ordered = daily
+    ordered = []
     for index in range(max(len(latest), len(reading))):
         if index < len(latest):
             ordered.append(latest[index])
         if index < len(reading):
             ordered.append(reading[index])
-    result = {"collected_at": now.isoformat().replace("+00:00", "Z"), "lookback_hours": lookback_hours,
-              "reading_lookback_days": reading_lookback_days, "candidates": ordered[:max_items], "collection_errors": errors}
-    if week_start is not None:
-        result["listed_daily_links"] = sorted(listed_daily_links)
-    return result
+    return {"collected_at": now.isoformat().replace("+00:00", "Z"), "lookback_hours": lookback_hours,
+            "reading_lookback_days": reading_lookback_days, "candidates": ordered[:max_items], "collection_errors": errors}
 
 
 def add_arguments(parser: argparse.ArgumentParser, *, legacy: bool = False, replay: bool = True) -> None:

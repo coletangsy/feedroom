@@ -1,5 +1,5 @@
 from contextlib import redirect_stdout
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 import json
 from pathlib import Path
@@ -242,12 +242,13 @@ class DailyPaperTests(TestCase):
             with self.assertRaisesRegex(ThreadsError, "connection lost"):
                 deliver(journal, threads, Mock(return_value=collection(paper(2))), NOW, write=select_draft, slot="paper")
             threads.status.side_effect = ["PUBLISHED", "FINISHED"]
+            later = date(2026, 11, 25)
             self.assertEqual(deliver(journal, threads, Mock(return_value=collection(paper(3))), NOW,
-                                     write=select_draft, slot="weekly")["status"], "published")
+                                     write=select_draft, slot="paper", scheduled_day=later)["status"], "published")
             self.assertEqual(deliver(journal, threads, Mock(), NOW, write=select_draft, slot="paper")["status"],
                              "already_published")
         self.assertEqual({key: post["post_id"] for key, post in journal.read()[0].items()},
-                         {DAY: "32", f"{DAY}:paper": "33", f"{DAY}:weekly": "34"})
+                         {DAY: "32", f"{DAY}:paper": "33", f"{later.isoformat()}:paper": "34"})
         self.assertEqual([call.args[0] for call in threads.publish.call_args_list], ["22", "23", "24"])
 
     def test_other_slot_pauses_the_paper_until_its_container_has_definitively_failed(self):

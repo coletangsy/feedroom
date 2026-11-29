@@ -66,7 +66,7 @@
   <svg class="diagram" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 928"
        role="img" aria-labelledby="feedroom-title feedroom-desc">
     <title id="feedroom-title">Feedroom 內容生產與發佈架構</title>
-    <desc id="feedroom-desc">本機 Mac 的 LaunchAgent 透過 Docker Compose 執行每日摘要和星期一至六的下午論文。週日週報設定已備妥。Feedroom 依公開來源、閱讀快照及發佈紀錄選題，驗證 OpenRouter 粵語稿，再預覽或發佈到 Threads。SQLite 保存發佈狀態，Cloudflare R2 提供具有效期限的圖卡網址。</desc>
+    <desc id="feedroom-desc">本機 Mac 的 LaunchAgent 透過 Docker Compose 執行每日摘要和星期一至六的下午論文。Feedroom 依公開來源、閱讀快照及發佈紀錄選題，驗證 OpenRouter 粵語稿，再預覽或發佈到 Threads。SQLite 保存發佈狀態，Cloudflare R2 提供具有效期限的圖卡網址。</desc>
     <defs>
       <marker id="arrow-main" viewBox="0 0 10 10" refX="9" refY="5"
               markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -84,7 +84,7 @@
 
     <rect class="canvas" width="1560" height="928"/>
     <text class="title" x="48" y="75">Feedroom 內容生產與發佈架構</text>
-    <text class="subtitle" x="48" y="111">整理 AI 與資料科學消息、論文和週報，以原文為依據發佈粵語 Threads 帖文。</text>
+    <text class="subtitle" x="48" y="111">整理 AI 與資料科學消息和論文，以原文為依據發佈粵語 Threads 帖文。</text>
     <text class="mono window" x="1512" y="66" text-anchor="end">v00003 · 7a99eae</text>
     <text class="source" x="1512" y="99" text-anchor="end">2026-11-29 · 香港時間</text>
 
@@ -92,12 +92,11 @@
     <text class="zone-title" x="328" y="184">本機 Mac · LaunchAgent 與 Docker Compose</text>
     <text class="mono" x="1140" y="184" text-anchor="end">feedroom-cards:v00003</text>
 
-    <!-- The daily and paper schedules feed the shared drafting path. Weekly joins when enabled. -->
+    <!-- The daily and paper schedules feed the shared drafting path. -->
     <g aria-hidden="true">
       <path class="flow" d="M256 286H328" marker-end="url(#arrow-main)"/>
       <path class="flow" d="M455 354V446" marker-end="url(#arrow-main)"/>
       <path class="flow" d="M733 354V387H455"/>
-      <path class="flow conditional" d="M1011 354V387H733"/>
       <path class="flow" d="M256 504H328" marker-start="url(#arrow-main)" marker-end="url(#arrow-main)"/>
       <path class="flow" d="M710 501H823" marker-end="url(#arrow-main)"/>
       <path class="flow" d="M1138 493H1232" marker-end="url(#arrow-main)"/>
@@ -130,14 +129,6 @@
       <text class="body" x="628" y="332">快照優先，讀取 arXiv 摘要</text>
     </g>
 
-    <g data-node>
-      <rect data-node-box class="card external" x="884" y="215" width="254" height="139" rx="9"/>
-      <text class="window external-label" x="906" y="243">週日 18:00 · 待啟用</text>
-      <text class="node-title" x="906" y="276">每週 AI 摘要</text>
-      <text class="mono" x="906" y="307">weekly-publish</text>
-      <text class="body" x="906" y="332">已刊日更、最多一則補選</text>
-    </g>
-
     <text class="edge-label" x="474" y="422">選題與來源證據</text>
 
     <g data-node>
@@ -160,13 +151,13 @@
       <rect data-node-box class="card service" x="823" y="446" width="315" height="114" rx="9"/>
       <text class="node-title" x="847" y="481">發佈及復原</text>
       <text class="body" x="847" y="513">寫入紀錄、查證重試、防止重複</text>
-      <text class="body" x="847" y="538">每日及週報以 Chromium 生成圖卡</text>
+      <text class="body" x="847" y="538">每日摘要以 Chromium 生成圖卡</text>
     </g>
 
     <g data-node>
       <rect data-node-box class="card external" x="1232" y="446" width="280" height="114" rx="9"/>
       <text class="node-title" x="1256" y="481">Threads</text>
-      <text class="body" x="1256" y="513">每日及週報圖卡</text>
+      <text class="body" x="1256" y="513">每日摘要圖卡</text>
       <text class="body" x="1256" y="538">下午論文純文字</text>
     </g>
 
@@ -179,8 +170,8 @@
     <g data-node>
       <rect data-node-box class="card" x="328" y="625" width="382" height="104" rx="9"/>
       <text class="node-title" x="350" y="661">本機預覽</text>
-      <text class="mono compact-mono" x="350" y="687">preview · paper-preview · weekly-preview</text>
-      <text class="body" x="350" y="713">輸出 JSON，日更及週報可另存 PNG</text>
+      <text class="mono compact-mono" x="350" y="687">preview · paper-preview</text>
+      <text class="body" x="350" y="713">輸出 JSON，日更可另存 PNG</text>
     </g>
 
     <g data-node>

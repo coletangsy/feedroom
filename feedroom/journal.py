@@ -34,6 +34,19 @@ class LocalJournal:
             return cursor.rowcount == 1
 
 
+def daily_posts(path: Path, account: str) -> dict:
+    """Read one account's posts from SQLite without creating or updating the journal."""
+
+    if not path.is_file():
+        raise ValueError(f"Daily SQLite journal does not exist: {path}")
+    with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT body FROM journals WHERE account = ?", (account,)).fetchone()
+    posts = json.loads(row[0]) if row else {}
+    if not isinstance(posts, dict):
+        raise ValueError("Expected daily posts by Hong Kong date in the SQLite journal.")
+    return posts
+
+
 class R2Journal:
     def __init__(self, client, bucket: str, account: str):
         self.client = client
