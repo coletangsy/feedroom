@@ -1,7 +1,7 @@
 """Coordinate a single public post per account, Hong Kong date and slot."""
 
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
@@ -43,7 +43,7 @@ def prepare_card_post(journal, threads, media, day: str, posts: dict, revision: 
     urls = ()
     if len(cards) == 1 or len(children) < len(cards):
         with TemporaryDirectory() as temp:
-            paths = render_cards(cards, Path(temp) / "cards")
+            paths = render_cards(cards, Path(temp) / "cards", weekly=day.endswith(":weekly"))
             urls = media.upload(day.partition(":")[0], paths)
 
     if len(cards) == 1:
@@ -112,8 +112,11 @@ def record_publication(journal, threads, day: str, post_id: str) -> None:
 
 
 def draft_expired(key: str, status: str, day: str) -> bool:
-    run_day = key.partition(":")[0]
-    return status in {"claimed", "ready"} and run_day < day
+    run_day, _, slot = key.partition(":")
+    if status not in {"claimed", "ready"} or run_day >= day:
+        return False
+    # Other slots can run before a delayed weekly retry. Keep it resumable until the next Sunday.
+    return slot != "weekly" or (date.fromisoformat(day) - date.fromisoformat(run_day)).days >= 7
 
 
 def used_story_keys(posts: dict, day: str) -> set[str]:
@@ -131,11 +134,14 @@ def used_story_keys(posts: dict, day: str) -> set[str]:
     return keys
 
 
-def deliver(journal, threads, collect, now: datetime, *, write, media=None) -> dict:
+def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot: str = "daily",
+            scheduled_day: date | None = None) -> dict:
+    if slot not in {"daily", "paper", "weekly"}:
+        raise ValueError(f"Unknown publishing slot: {slot}")
     run_day = now.astimezone(HKT).date()
-    day = run_day.isoformat()
+    day = (scheduled_day or run_day).isoformat()
     # Bare dates are the original daily keys and remain resumable in place.
-    post_key = day
+    post_key = day if slot == "daily" else f"{day}:{slot}"
     result = None
     draft = None
     written_for = None
@@ -153,11 +159,11 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None) -> d
                     media_match["media_type"] = "IMAGE" if len(cards) == 1 else "CAROUSEL_ALBUM"
                 post_id = threads.find_post(post["text"], post["prepared_at"], link_attachment=attachment, **media_match)
                 record_publication(journal, threads, pending, post_id)
-                if pending == post_key or ":" not in pending:
+                if pending == post_key or (slot == "daily" and ":" not in pending):
                     return {"status": "reconciled", "day": pending.partition(":")[0], "post_id": post_id}
             elif status in {"ERROR", "EXPIRED"}:
                 saved = journal.write({**posts, pending: {**post, "status": "failed", "reason": status}}, revision)
-                if saved and ":" not in pending:
+                if saved and pending.partition(":")[2] == post_key.partition(":")[2]:
                     raise ThreadsError(f"Threads container for {pending} ended in {status}.")
             else:
                 raise ThreadsError(f"Publication for {pending} is unresolved. The existing container must be checked before sending again.")
@@ -173,15 +179,18 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None) -> d
         post = posts.get(post_key)
         if post and post["status"] in {"claimed", "ready"}:
             if post.get("cards") and media is None:
-                raise ThreadsError(f"Resume the card draft for {day} with publish --with-cards.")
+                command = "weekly-publish" if slot == "weekly" else "publish --with-cards"
+                raise ThreadsError(f"Resume the card draft for {day} with {command}.")
             if not post.get("cards") and media is not None:
                 raise ThreadsError(f"A text draft already exists for {day}. Resolve it before publishing cards.")
         if post is None:
             used = used_story_keys(posts, run_day.isoformat())
-            if used != written_for:
+            # Weekly coverage can change when a daily record gains a confirmed publication time.
+            inputs = (used, revision) if slot == "weekly" else used
+            if inputs != written_for:
                 result = collect(used)
                 draft = write(result, used, day=day)
-                written_for = used
+                written_for = inputs
             if draft is None:
                 status = "collection_incomplete" if result["collection_errors"] else "no_story"
                 return {"status": status, "day": day, "collection_errors": result["collection_errors"]}
