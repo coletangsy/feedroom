@@ -5,7 +5,13 @@
 ### Fixed
 
 - Keep source fetches on public HTTPS and the original host. A redirect to another host, a private address, or a non-HTTPS URL is refused.
-- Pin the checks workflow's setup actions and the Python base image to immutable revisions.
+- Pin the checks workflow's Python setup action and the Python base image to immutable revisions.
+
+### Removed
+
+- Removed the Anthropic and Uber HTML page parsers. Other RSS feeds stay.
+- Removed the optional Cloudflare scheduler, its `cf build` image, and the R2 publishing journal. The publishing history stays in SQLite, and card uploads still use `FEEDROOM_MEDIA_R2_*`.
+- Removed the manual 14-day seen file, `scripts/ai_news_collect.py`, and the `--state` and `--mark-seen` options. The scheduled Docker command is unchanged.
 
 ## [v00004] - 2026-11-29
 

@@ -288,7 +288,7 @@ class PublishingTests(unittest.TestCase):
             redirect_stdout(output),
         ):
             clock.now.return_value = NOW
-            self.assertEqual(main(["publish", "--state", str(self.path.with_name("seen.json"))]), 0)
+            self.assertEqual(main(["publish"]), 0)
 
         self.assertEqual(json.loads(output.getvalue())["status"], "published")
         self.assertEqual(self.journal.read()[0][DAY]["candidate_id"], papers[-1]["id"])
