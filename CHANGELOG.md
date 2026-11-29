@@ -6,6 +6,7 @@
 
 - Removed the Sunday weekly digest, including `weekly-preview`, `weekly-publish`, the weekly card layout, and the collector's week window. Daily cards stay.
 - Removed the afternoon 「今日讀一篇」 post, its reading snapshot, and paper-only collection. The morning shortlist still includes Hugging Face and DAIR.AI papers.
+- Removed the Anthropic and Uber HTML page parsers. Other RSS feeds stay.
 
 ## [v00004] - 2026-11-29
 
