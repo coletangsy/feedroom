@@ -24,9 +24,7 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
-from .anthropic_sources import anthropic_entries
 from .http import NoRedirect
-from .uber_sources import uber_entries
 
 
 LOOKBACK_HOURS = 36
@@ -61,13 +59,10 @@ class Feed:
     name: str
     url: str
     weight: int
-    format: str = "rss"
 
 
 FEEDS = (
     Feed("OpenAI", "https://openai.com/news/rss.xml", 5),
-    Feed("Anthropic News", "https://www.anthropic.com/news", 5, "anthropic"),
-    Feed("Anthropic Research", "https://www.anthropic.com/research", 3, "anthropic"),
     Feed("Google AI", "https://blog.google/technology/ai/rss/", 5),
     Feed("Google DeepMind", "https://deepmind.google/blog/rss.xml", 3),
     Feed("Google Research", "https://research.google/blog/rss/", 3),
@@ -76,7 +71,6 @@ FEEDS = (
     Feed("Microsoft Research", "https://www.microsoft.com/en-us/research/feed/", 3),
     Feed("Netflix TechBlog", "https://netflixtechblog.com/feed", 4),
     Feed("Spotify Engineering", "https://engineering.atspotify.com/feed/", 4),
-    Feed("Uber Engineering", "https://www.uber.com/us/en/blog/engineering/", 4, "uber"),
     Feed("Hugging Face", "https://huggingface.co/blog/feed.xml", 5),
     Feed("Apple ML Research", "https://machinelearning.apple.com/rss.xml", 3),
     Feed("AWS Machine Learning Blog", "https://aws.amazon.com/blogs/machine-learning/feed/", 4),
@@ -185,10 +179,6 @@ def text_at(element: ET.Element, names: tuple[str, ...]) -> str:
 
 
 def feed_entries(feed: Feed) -> list[dict[str, str]]:
-    if feed.format == "anthropic":
-        return anthropic_entries(feed.url, fetch)
-    if feed.format == "uber":
-        return uber_entries(feed.url, fetch)
     root = ET.fromstring(fetch(feed.url))
     entries: list[dict[str, str]] = []
     for element in root.findall(".//item") + root.findall("{http://www.w3.org/2005/Atom}entry"):
