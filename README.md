@@ -213,8 +213,6 @@ feedroom preview --candidates /tmp/feedroom-candidates.json
 python -m unittest discover -s tests -v
 ```
 
-原有 `python3 scripts/ai_news_collect.py` 仍可用於手動收集。其 `--mark-seen` 管理獨立的 14 日已讀紀錄。
-
 發佈紀錄只寫入 SQLite。若現行環境的 `.env` 設有 `FEEDROOM_R2_BUCKET`，先用目前映像把該 R2 紀錄複製到 `/data/threads.sqlite3`，再啟用這個版本。圖卡仍使用 `FEEDROOM_MEDIA_R2_*`。
 
 ## 維護文件
