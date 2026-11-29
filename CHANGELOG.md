@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v00003] - 2026-11-29
+
 ### Added
 
 - Publish Sunday weekly digests with the weekly card layout and the shared Threads journal. An explicit Sunday cutoff resumes the same weekly record after midnight.
