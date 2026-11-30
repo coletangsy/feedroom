@@ -56,7 +56,7 @@ def _template(card: Card, *, weekly: bool = False) -> str:
 
     summary = card.summary.strip() if card.summary else ""
     summary_markup = f'<p class="summary">{escape(summary, quote=False)}</p>' if summary else ""
-    edition, edition_label = ("weekly", "每週 AI 摘要") if weekly else ("daily", "每日 AI 摘要")
+    edition, edition_label = ("weekly", "一週回看") if weekly else ("daily", "每日 AI 摘要")
     return Template(template).substitute(
         styles=styles,
         edition=edition,

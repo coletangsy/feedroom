@@ -57,6 +57,28 @@ class ThreadsRecoveryTests(unittest.TestCase):
         url = urlsplit(request.full_url)
         self.assertEqual((request.method, url.path, parse_qs(url.query)), ("GET", "/v1.0/33", {"fields": ["timestamp"]}))
 
+    def test_create_reply_sends_the_root_id_without_a_topic_tag(self):
+        url = "https://arxiv.org/abs/2611.00001"
+        self.threads.opener.open.return_value = _response({"id": "44"})
+
+        self.assertEqual(self.threads.create_reply(url, reply_to_id="33"), "44")
+
+        self.assertEqual(parse_qs(self.threads.opener.open.call_args.args[0].data.decode()), {
+            "media_type": ["TEXT"], "text": [url], "reply_to_id": ["33"],
+        })
+
+    def test_find_reply_matches_the_url_under_the_root_post(self):
+        url = "https://arxiv.org/abs/2611.00001"
+        self.threads.opener.open.return_value = _response({"data": [
+            {"id": "20", "text": "other"},
+            {"id": "34", "text": url},
+        ]})
+
+        self.assertEqual(self.threads.find_reply("33", url), "34")
+
+        request = self.threads.opener.open.call_args.args[0]
+        self.assertEqual(urlsplit(request.full_url).path, "/v1.0/33/replies")
+
     def test_create_sends_the_topic_with_no_link_attachment_or_ai_disclosure(self):
         text = "2026-11-20\n• 研究團隊發佈新模型"
         self.threads.opener.open.return_value = _response({"id": "22"})
