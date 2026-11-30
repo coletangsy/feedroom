@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v00005] - 2026-11-30
+
 ### Changed
 
 - Format the daily post as `YYYY-MM-DD | 每日 AI 摘要` with hyphen headlines, and the weekly post as `YYYY-Www | 一週回看`. The weekly card label is 「一週回看」.
