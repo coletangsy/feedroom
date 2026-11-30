@@ -13,6 +13,13 @@ from .evidence import ArticleReader, URL_TEXT, story_keys
 from .writer import EditorialError, UNSAFE_TEXT, complete_json, validate_summary
 
 ARXIV_PAPER = re.compile(r"https://arxiv\.org/abs/(\d{4}\.\d{4,5})(?:v\d+)?")
+
+
+def paper_text(day: str, title: str, summary: str = "") -> str:
+    lines = [f"{day} | 今日讀一篇", "", title]
+    if summary:
+        lines.append(summary)
+    return "\n".join(lines)
 ABSTRACT = re.compile(r'''<blockquote\b[^>]*\bclass=["'][^"']*\babstract\b[^"']*["'][^>]*>(.*?)</blockquote>''', re.S)
 PAPER_SOURCES = (DAILY_PAPERS, DAIR_AI_PAPERS.name)
 
@@ -67,7 +74,7 @@ def select_paper(cached: dict | None, refresh, used: set[str], *, day: str, prov
             match = ARXIV_PAPER.fullmatch(url)
             if not match or UNSAFE_TEXT.search(title) or item.get("id") != item_id(url, title):
                 continue
-            if thread_length(f"YYYY-MM-DD\n今日讀一篇\n{title}\n\n{url}") > 498:
+            if thread_length(paper_text("YYYY-MM-DD", title) + "\n") > 498:
                 continue
             keys = story_keys(item)
             paper_id = match[1]
@@ -102,7 +109,7 @@ def write_paper(item: dict, keys: set[str], abstract: str, *, day: str) -> Draft
     prompt = files("feedroom").joinpath("prompts/paper.v1.md").read_text(encoding="utf-8")
     schema = {"type": "object", "additionalProperties": False, "required": ["summary"],
               "properties": {"summary": {"type": "string"}}}
-    budget = 500 - thread_length(f"{day}\n今日讀一篇\n{item['title']}\n\n{url}")
+    budget = 500 - thread_length(paper_text(day, item["title"]) + "\n")
     payload = {"title": item["title"], "abstract": abstract, "summary_budget": min(budget, 160)}
     feedback = None
     for _ in range(2):
@@ -111,7 +118,7 @@ def write_paper(item: dict, keys: set[str], abstract: str, *, day: str) -> Draft
             if not isinstance(reply, dict) or set(reply) != {"summary"} or not isinstance(reply["summary"], str):
                 raise EditorialError("Return a required summary in the requested JSON format.")
             summary = validate_summary(reply["summary"], {"abstract": abstract}, item["title"])
-            text = "\n".join((day, "今日讀一篇", item["title"], summary, url))
+            text = paper_text(day, item["title"], summary)
             if thread_length(text) > 500:
                 raise EditorialError("Shorten the summary so the entire post fits within 500 characters.")
         except EditorialError as error:

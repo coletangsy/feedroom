@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [v00005] - 2026-11-30
+
+### Changed
+
+- Format the daily post as `YYYY-MM-DD | 每日 AI 摘要` with hyphen headlines, and the weekly post as `YYYY-Www | 一週回看`. The weekly card label is 「一週回看」.
+- Publish the afternoon paper as a title line and a Cantonese summary line. The arXiv URL is a reply under that post.
+- Reply to the weekly post with its source URLs, one per line. The caption and the card images do not carry those links.
+- Keep a published paper or weekly root in the seen set when its source-link reply ends in `ERROR` or `EXPIRED`.
+
+### Fixed
+
+- Keep source fetches on public HTTPS and the original host. A redirect to another host, a private address, or a non-HTTPS URL is refused.
+- Pin the checks workflow's Python setup action and the Python base image to immutable revisions.
+
+### Removed
+
+- Removed the Anthropic and Uber HTML page parsers. Other RSS feeds stay.
+- Removed the optional Cloudflare scheduler, its `cf build` image, and the R2 publishing journal. The publishing history stays in SQLite, and card uploads still use `FEEDROOM_MEDIA_R2_*`.
+- Removed the manual 14-day seen file, `scripts/ai_news_collect.py`, and the `--state` and `--mark-seen` options. The scheduled Docker command is unchanged.
+
 ## [v00004] - 2026-11-29
 
 ### Changed

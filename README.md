@@ -7,21 +7,22 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 | 帖文 | 香港時間 | 讀者會看到甚麼 |
 | --- | --- | --- |
 | [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
-| [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文、一至兩句粵語摘要同原文連結 |
-| [每週 AI 摘要](#每週-ai-摘要) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡，附原文連結 |
+| [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文同兩行文字；原文連結在回覆 |
+| [一週回看](#一週回看) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡；原文連結在回覆 |
 
 ### 每日 AI 摘要
 
-首行是香港日期，接着逐行列出短標題。每篇最多六則。證據不足或受 500 字元上限所限時，篇幅可以短於五則。圖卡依標題順序排列，附來源，並在有足夠原文資料時補上摘要。以下是 2026 年 11 月 29 日已發佈的帖文，附六張圖卡。
+首行是香港日期同欄名，空一行後逐行列出短標題。每篇最多六則。證據不足或受 500 字元上限所限時，篇幅可以短於五則。圖卡依標題順序排列，附來源，並在有足夠原文資料時補上摘要。以下是 2026 年 11 月 29 日已發佈的帖文，附六張圖卡。
 
 ```text
-2026-11-29
-• LM Warden 團隊審計32個開源應用 26個浪費LLM token
-• 美團等提出 AutoRL 多代理系統自動監督強化學習
-• 論文倡議代理式機械人並提出評估框架
-• 新報告為代理式電腦圖形學提出統一分類法
-• WorldCrafter 用隱式3D記憶生成一致影片世界模型
-• Dream-RSI 用歷史探索樹重播改進探索策略
+2026-11-29 | 每日 AI 摘要
+
+- LM Warden 團隊審計32個開源應用 26個浪費LLM token
+- 美團等提出 AutoRL 多代理系統自動監督強化學習
+- 論文倡議代理式機械人並提出評估框架
+- 新報告為代理式電腦圖形學提出統一分類法
+- WorldCrafter 用隱式3D記憶生成一致影片世界模型
+- Dream-RSI 用歷史探索樹重播改進探索策略
 ```
 
 [LM Warden 審計](https://lmwarden.com/leanprompt/audits/) · [AutoRL](https://arxiv.org/abs/2611.17790) · [Agentic Robotics](https://arxiv.org/abs/2611.18359) · [Agentic Computer Graphics](https://arxiv.org/abs/2611.01860) · [WorldCrafter](https://arxiv.org/abs/2609.24984) · [Dream-RSI](https://arxiv.org/abs/2609.14858)
@@ -32,34 +33,40 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 
 ### 今日讀一篇
 
-純文字帖文依次顯示香港日期、欄目名、論文標題、粵語摘要及 arXiv 連結。摘要從原文交代研究問題、方法或發現。以下為 2026 年 11 月 29 日生成的預覽。
+純文字帖文第一行是香港日期同欄名，接着一行論文標題、一行粵語摘要。摘要從原文交代研究問題、方法或發現。arXiv 連結不在正文，而在帖文下的回覆。以下為 2026 年 11 月 29 日生成的預覽。
 
 ```text
-2026-11-29
-今日讀一篇
+2026-11-29 | 今日讀一篇
+
 Benchmark Radar: A Living Database and Search Engine for AI Benchmarks and Evaluation
 針對研究者同開發者難以尋找相關評估、定位benchmark數據集同代碼，以及理解分數背後設定嘅問題，作者提出Benchmark Radar呢個持續更新嘅資料庫同搜尋引擎，結合每日發現同可搜尋目錄，並保留來源引用，方便查閱候選benchmark同評估證據。
+```
+
+回覆：
+
+```text
 https://arxiv.org/abs/2609.11115
 ```
 
-[Benchmark Radar 原文](https://arxiv.org/abs/2609.11115)
+### 一週回看
 
-### 每週 AI 摘要
-
-週報取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。帖文附涵蓋日期及各則原文連結。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年 11 月 16–22 日的預覽，包含三則消息、六張圖卡。
+一週回看取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。第一行用截稿日的 ISO 週次。正文只列標題。圖卡交代消息，但不顯示網址；原文連結在帖文下的回覆，每則一行。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年第 47 週的預覽，包含三則消息、六張圖卡。
 
 ```text
-2026-11-22
-每週 AI 摘要｜11/16–11/22（香港時間）
-• AWS 推出分散式 KV 快取代理技能助減成本
-https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill
-• AWS 正式推出 Amazon Textract Insights
-https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents
-• Google 在 Gemini API 預覽推出 Tool Retrieval
-https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval
+2026-W47 | 一週回看
+
+- AWS 推出分散式 KV 快取代理技能助減成本
+- AWS 正式推出 Amazon Textract Insights
+- Google 在 Gemini API 預覽推出 Tool Retrieval
 ```
 
-[分散式 KV 快取原文](https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill/) · [Textract Insights 原文](https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents/) · [Tool Retrieval 原文](https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval/)
+回覆：
+
+```text
+https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill/
+https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents/
+https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval/
+```
 
 兩張 Textract Insights 圖卡共用標題，摘要各自聚焦於推出內容及使用方法。
 
@@ -113,11 +120,11 @@ docker run --rm --init --ipc=host --network none \
   feedroom-cards:preview preview --candidates /fixtures/cards.json --cards-dir /output/cards-docker
 ```
 
-### 每週 AI 摘要的預覽及發佈
+### 一週回看的預覽及發佈
 
 `weekly-preview` 以香港時間週一 00:00 至指定截稿時間試排選題。SQLite 紀錄中，實際在期內發佈的日更可以納入，原文早於本週亦可。週報最多三則，其中最多一則可從本週發佈的原文補選。只有日期的來源按香港日曆日比較。缺少 Threads 發佈時間的舊紀錄視為時間未確認。Hacker News 提交時間及 TLDR、DAIR.AI 的週刊日期均無法確認原文日期。
 
-每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文包含涵蓋日期與原文網址，並在 500 字元內按重要性保留可容納的故事。
+每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文列出標題，原文網址在回覆。標題和回覆各自要放進 500 字元內，並按重要性保留可容納的故事。
 
 設定 `OPENROUTER_API_KEY`、`OPENROUTER_MODEL` 及 `THREADS_ACCOUNT_ID` 後，可用下列指令生成草稿。`--daily-journal` 可指定現有 SQLite 紀錄，CLI 以唯讀模式開啟。加上 `--candidates` 可重播既有的 `feedroom collect` JSON，並補讀清單缺少的已發佈日更原文。需要圖卡時提供新的 `--cards-dir`。
 
@@ -126,7 +133,7 @@ feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
   --daily-journal state/threads.sqlite3 --cards-dir build/weekly-2026-11-22
 ```
 
-週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預定時段及預設截稿均為週日 18:00 HKT。現行 Mac 排程已備妥週報設定，待下午論文摘要驗收後啟用。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。空週會跳過。
+週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預定時段及預設截稿均為週日 18:00 HKT。現行 Mac 排程已備妥週報設定，待下午論文摘要驗收後啟用。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。若根帖文已刊出而原文連結回覆未完成，會先補上回覆，不會再發一次根帖文。空週會跳過。
 
 ### 用 R2 發佈圖卡
 
@@ -150,7 +157,7 @@ docker compose --profile cards run --rm feedroom-cards publish --with-cards
 
 ### Threads 帳戶與試帖
 
-在 Meta 建立 Threads App，用已加入的 tester 帳戶作首次驗證。將該帳戶的數字使用者 ID 填入 `THREADS_ACCOUNT_ID`，並將同一帳戶的長效 Threads User Access Token 填入 `THREADS_ACCESS_TOKEN`。Token 需具備 `threads_basic` 和 `threads_content_publish`。由操作者在到期前用 Meta 的 `refresh_access_token` 更新憑證。 [Meta 開始使用](https://developers.facebook.com/documentation/threads/get-started) · [發佈權限](https://developers.facebook.com/documentation/threads/posts#permissions)
+在 Meta 建立 Threads App，用已加入的 tester 帳戶作首次驗證。將該帳戶的數字使用者 ID 填入 `THREADS_ACCOUNT_ID`，並將同一帳戶的長效 Threads User Access Token 填入 `THREADS_ACCESS_TOKEN`。Token 需具備 `threads_basic`、`threads_content_publish` 和 `threads_manage_replies`。下午論文同週報的原文連結以回覆送出，需要最後一項權限。由操作者在到期前用 Meta 的 `refresh_access_token` 更新憑證。 [Meta 開始使用](https://developers.facebook.com/documentation/threads/get-started) · [發佈權限](https://developers.facebook.com/documentation/threads/posts#permissions)
 
 確認編輯預覽和目標帳戶後，執行以下指令發佈試帖。成功時 CLI 會回傳 `published` 和 `post_id`。
 
@@ -164,7 +171,7 @@ docker compose run --rm feedroom publish
 
 日更收集後會把 `reading` 清單保存在 Compose 的 `threads-state` volume。下午優先用同一帳戶、同一香港日期的清單，按原有排序找一篇能讀到 arXiv 原文摘要的論文。若草稿驗證後仍無法放入合格摘要，便試下一篇。清單缺失、過期或沒有合適論文時，會重新收集 Hugging Face Daily Papers 和 DAIR.AI，並可再試一次快照中未讀到的摘要。可從任一來源選題，但原文連結必須指向 arXiv 論文頁。發佈時按帳戶歷史排除已刊出的論文，沒有合資格論文便跳過。
 
-先用 Docker 預覽並核對選題、粵語摘要、原文連結和字數。預覽需要 OpenRouter 設定。若已配置 `THREADS_ACCOUNT_ID`，預覽會嘗試讀取該帳戶的候選快照，並唯讀核對已配置的 SQLite 或 R2 發佈紀錄。輸出的 `candidate_source` 會標示用快照 `cached` 或重新收集 `fresh`。
+先用 Docker 預覽並核對選題、粵語摘要、原文連結和字數。預覽需要 OpenRouter 設定。若已配置 `THREADS_ACCOUNT_ID`，預覽會嘗試讀取該帳戶的候選快照，並唯讀核對 SQLite 發佈紀錄。輸出的 `candidate_source` 會標示用快照 `cached` 或重新收集 `fresh`。
 
 ```sh
 docker compose --env-file .env build feedroom
@@ -265,10 +272,9 @@ Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳�
 ### 主要研究與工程來源
 
 - OpenAI 官方綜合 feed 提供 Research 和 Signals 文章。 [OpenAI RSS](https://openai.com/news/rss.xml)
-- Anthropic 文章從官方頁面讀取摘要和日期。 [Anthropic News](https://www.anthropic.com/news) · [Anthropic Research](https://www.anthropic.com/research)
 - Google 和 Google DeepMind 的官方 blog 提供模型、研究、科學和應用文章。 [DeepMind Blog](https://deepmind.google/blog/rss.xml) · [Google Research](https://research.google/blog/rss/) · [Google Innovation & AI](https://blog.google/innovation-and-ai/rss/)
 - Apple、Meta 和 Microsoft 補充機器學習研究與工程實務。 [Apple Machine Learning Research](https://machinelearning.apple.com/) · [Meta Engineering AI Research](https://engineering.fb.com/category/ai-research/feed/) · [Microsoft Research](https://www.microsoft.com/en-us/research/feed/)
-- Netflix、Spotify 和 Uber 補充推薦系統、資料平台和 AI 工程。Uber 讀取官方工程頁當頁最多 20 篇。 [Netflix TechBlog](https://netflixtechblog.com/feed) · [Spotify Engineering](https://engineering.atspotify.com/feed/) · [Uber Engineering](https://www.uber.com/us/en/blog/engineering/)
+- Netflix 和 Spotify 補充推薦系統、資料平台和 AI 工程。 [Netflix TechBlog](https://netflixtechblog.com/feed) · [Spotify Engineering](https://engineering.atspotify.com/feed/)
 
 另有 Hugging Face RSS、AWS Machine Learning Blog、Databricks、PyTorch、NVIDIA Blog、TLDR AI、MIT Technology Review AI、The Verge AI、TechCrunch AI、Hacker News Algolia 與指定 GitHub releases。TLDR AI 會展開至原文連結。企業工程文章須符合 AI、資料科學、資料工程、推薦系統或實驗等主題。覆蓋範圍取決於各來源提供的內容。
 
@@ -283,22 +289,9 @@ python -m pip install '.[r2]'
 feedroom collect > /tmp/feedroom-candidates.json
 feedroom preview --candidates /tmp/feedroom-candidates.json
 python -m unittest discover -s tests -v
-node --test tests/cloudflare.test.mjs
 ```
 
-原有 `python3 scripts/ai_news_collect.py` 仍可用於手動收集。其 `--mark-seen` 管理獨立的 14 日已讀紀錄。
-
-## 選用的 Cloudflare Workers／Containers
-
-現行排程由本機 Mac 執行，Cloudflare R2 提供圖卡儲存。Repo 保留選用的 Workers／Containers 設定。截至 v00003（2026-11-29），已核對的 Cloudflare 帳戶沒有 `feedroom-daily` Worker。
-
-選用設定 `cloudflare.config.ts` 使用 Dockerfile 的 `runtime` target。若部署，Cron Trigger 會在每日 08:00 HKT 執行 `preview`。部署需 Cloudflare Workers Paid、Docker 和 Node.js 24.22 或同系列更新版本。用 `npm ci` 安裝指定的 CLI，再執行 `npx cf build` 檢查建置。 [Cloudflare CLI](https://developers.cloudflare.com/cf/projects/) · [Cloudflare 排程容器](https://developers.cloudflare.com/containers/examples/cron/)
-
-`npx cf build` 只在本機建置，Docker 標籤格式為 `cloudflare-build/…/feedroom-daily-base:…`。驗證完成後，可移除確定未被容器使用的建置映像。若已移除建置輸出引用的映像，執行 `npx cf deploy --prebuilt` 前須重新建置。
-
-如日後切換到 Cloudflare，每日純文字發佈需另備私人 R2 發佈紀錄 bucket，以及只限該 bucket 的 Object Read & Write 憑證。在 Worker Settings → Variables and Secrets 設定兩項 OpenRouter 變數、兩項 Threads 變數及 `FEEDROOM_R2_ACCOUNT_ID`、`FEEDROOM_R2_BUCKET`、`FEEDROOM_R2_ACCESS_KEY_ID`、`FEEDROOM_R2_SECRET_ACCESS_KEY`，再執行 `npx cf deploy --mode publish`。發佈歷史會保存於 `threads/<Threads account ID>.json`，跨容器休眠保留。 [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [R2 憑證](https://developers.cloudflare.com/r2/api/tokens/) · [Cloudflare 部署模式](https://developers.cloudflare.com/cf/projects/)
-
-計劃日後切換 Cloudflare 時，可在本機首次正式發佈前把四項 R2 變數填入 `.env`，讓兩個環境沿用同一份紀錄。若本機已有 SQLite 歷史，先備份及遷移，再啟用新排程。
+發佈紀錄只寫入 SQLite。若現行環境的 `.env` 設有 `FEEDROOM_R2_BUCKET`，先用目前映像把該 R2 紀錄複製到 `/data/threads.sqlite3`，再啟用這個版本。圖卡仍使用 `FEEDROOM_MEDIA_R2_*`。
 
 ## 維護文件
 

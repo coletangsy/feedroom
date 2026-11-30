@@ -83,6 +83,11 @@ class Threads:
     def create(self, text: str, *, topic_tag: str) -> str:
         return self.create_container({"media_type": "TEXT", "text": text, "topic_tag": topic_tag})
 
+    def create_reply(self, text: str, *, reply_to_id: str) -> str:
+        return self.create_container({
+            "media_type": "TEXT", "text": text, "reply_to_id": threads_id(reply_to_id),
+        })
+
     def create_image(
         self, image_url: str, *, alt_text: str, carousel_item: bool = False, text: str = "", topic_tag: str = "",
     ) -> str:
@@ -123,6 +128,17 @@ class Threads:
             fields["fields"] += ",link_attachment_url"
         if media_type:
             fields["fields"] += ",media_type"
+        return self._unique_match(path, fields, lambda post: post.get("text") == text
+                                  and (not link_attachment or post.get("link_attachment_url") == link_attachment)
+                                  and (not media_type or post.get("media_type") == media_type))
+
+    def find_reply(self, post_id: str, text: str) -> str:
+        return self._unique_match(
+            f"{threads_id(post_id)}/replies", {"fields": "id,text", "limit": "25"},
+            lambda post: post.get("text") == text,
+        )
+
+    def _unique_match(self, path: str, fields: dict[str, str], predicate) -> str:
         seen_cursors = set()
         matches = set()
         for _ in range(MAX_POST_LOOKUP_PAGES):
@@ -130,11 +146,7 @@ class Threads:
             data = result.get("data")
             if not isinstance(data, list) or any(not isinstance(post, dict) for post in data):
                 raise ThreadsError("Threads API returned an invalid post list.")
-            matches.update(
-                threads_id(post.get("id")) for post in data if post.get("text") == text
-                and (not link_attachment or post.get("link_attachment_url") == link_attachment)
-                and (not media_type or post.get("media_type") == media_type)
-            )
+            matches.update(threads_id(post.get("id")) for post in data if predicate(post))
 
             paging = result.get("paging")
             if paging is None:

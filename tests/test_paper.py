@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from feedroom.briefing import select_draft, thread_length
 from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, DAIR_AI_PAPERS, candidate, collect
-from feedroom.journal import LocalJournal, R2Journal
+from feedroom.journal import LocalJournal
 from feedroom.paper import load_reading, save_reading, select_paper
 from feedroom.publishing import deliver
 from feedroom.threads import Threads, ThreadsError
@@ -47,7 +47,8 @@ class DailyPaperTests(TestCase):
         output = self.enterContext(redirect_stdout(StringIO()))
         threads = Mock(spec=Threads, account_id="11")
         threads.create.side_effect = ["22", "23"]
-        threads.publish.side_effect = ["32", "33"]
+        threads.create_reply.return_value = "24"
+        threads.publish.side_effect = ["32", "33", "34"]
         threads.status.return_value = "FINISHED"
         threads.publication_time.return_value = None
         morning = NOW - timedelta(hours=7)
@@ -85,8 +86,11 @@ class DailyPaperTests(TestCase):
             self.assertEqual(threads.verify_account.call_count, 3)
         posts, _ = LocalJournal(path, "11").read()
         self.assertEqual({key: post["post_id"] for key, post in posts.items()}, {DAY: "32", f"{DAY}:paper": "33"})
+        self.assertEqual(posts[f"{DAY}:paper"]["reply_post_id"], "34")
+        self.assertNotIn(afternoon_paper["url"], posts[f"{DAY}:paper"]["text"])
         self.assertEqual(posts[f"{DAY}:paper"]["text"], preview["draft"]["text"])
-        self.assertEqual(threads.publish.call_count, 2)
+        threads.create_reply.assert_called_once_with(afternoon_paper["url"], reply_to_id="33")
+        self.assertEqual(threads.publish.call_count, 3)
 
     def test_snapshot_must_be_from_same_hong_kong_date_and_not_in_the_future(self):
         path = self.root / "reading.json"
@@ -111,7 +115,7 @@ class DailyPaperTests(TestCase):
               patch("feedroom.collector.dair_entries", return_value=[curated]),
               patch("feedroom.paper.ArticleReader.page", side_effect=[b"", b"", ABSTRACT]) as page,
               patch("feedroom.paper.complete_json", return_value={"summary": SUMMARY})):
-            result = select_paper(cache, lambda ids: collect(None, 0, 8, as_of=NOW, published_ids=ids,
+            result = select_paper(cache, lambda ids: collect(0, 8, as_of=NOW, published_ids=ids,
                                                            reading_only=True), {used["id"]}, day=DAY)
         self.assertEqual(result["candidate_source"], "fresh")
         self.assertEqual(result["draft"].source_url, fresh["url"])
@@ -133,13 +137,14 @@ class DailyPaperTests(TestCase):
         self.assertEqual([call.args[0] for call in page.call_args_list], [original["url"]] * 2)
 
     def test_preview_and_publish_skip_the_first_paper_when_its_summary_cannot_fit(self):
-        long_title = candidate(DAILY_PAPERS, "Long paper title " + "x" * 421, paper()["url"], DAY,
+        long_title = candidate(DAILY_PAPERS, "Long paper title " + "x" * 441, paper()["url"], DAY,
                                "Curator snippet.", 8, section="reading", upvotes=125)
         available = paper(2)
         path = self.root / "threads.sqlite3"
         save_reading(self.root / "reading-11.json", collection(long_title, available))
         threads = Mock(spec=Threads, account_id="11")
         threads.create.return_value = "23"
+        threads.create_reply.return_value = "24"
         threads.status.return_value = "FINISHED"
         threads.publish.return_value = "33"
         threads.publication_time.return_value = None
@@ -172,7 +177,8 @@ class DailyPaperTests(TestCase):
         payload = complete.call_args.args[1]
         self.assertNotIn("99", payload["abstract"])
         self.assertIn("figures", complete.call_args.args[2])
-        self.assertEqual(draft.text.splitlines(), [DAY, "今日讀一篇", original["title"], SUMMARY, original["url"]])
+        self.assertEqual(draft.text.splitlines(), [f"{DAY} | 今日讀一篇", "", original["title"], SUMMARY])
+        self.assertNotIn(original["url"], draft.text)
         self.assertLessEqual(thread_length(draft.text), 500)
 
     def test_original_abstract_keeps_mathematical_comparisons(self):
@@ -198,13 +204,13 @@ class DailyPaperTests(TestCase):
         page.assert_not_called()
         threads.create.assert_not_called()
 
-    def test_preview_only_reads_the_configured_r2_journal(self):
+    def test_preview_reads_the_sqlite_journal_without_writing(self):
         published, available = paper(1), paper(2)
         path = self.root / "candidates.json"
         path.write_text(json.dumps(collection(published, available)), encoding="utf-8")
-        journal = Mock(spec=R2Journal)
+        journal = Mock(spec=LocalJournal)
         journal.read.return_value = ({DAY: {"status": "published", "source_url": published["url"] + "v2"}}, "etag")
-        with (patch.dict("os.environ", {"THREADS_ACCOUNT_ID": "11", "FEEDROOM_R2_BUCKET": "fixture"}, clear=True),
+        with (patch.dict("os.environ", {"THREADS_ACCOUNT_ID": "11"}, clear=True),
               patch("feedroom.cli.open_journal", return_value=journal) as open_journal,
               patch("feedroom.cli.Threads") as threads,
               patch("feedroom.paper.ArticleReader.page", return_value=ABSTRACT),
@@ -232,23 +238,31 @@ class DailyPaperTests(TestCase):
         journal = LocalJournal(self.root / "threads.sqlite3", "11")
         threads = Mock(spec=Threads)
         threads.create.side_effect = ["22", "23", "24"]
+        threads.create_reply.side_effect = ["25", "26"]
         threads.status.return_value = "FINISHED"
         threads.publication_time.return_value = None
-        threads.publish.side_effect = ["32", ThreadsError("connection lost"), "34"]
+        threads.publish.side_effect = ["32", ThreadsError("connection lost"), "34", "35", "36"]
         threads.find_post.return_value = "33"
         with patch("feedroom.publishing.sleep"):
             self.assertEqual(deliver(journal, threads, Mock(return_value=collection(paper(1))), NOW,
                                      write=select_draft)["status"], "published")
             with self.assertRaisesRegex(ThreadsError, "connection lost"):
                 deliver(journal, threads, Mock(return_value=collection(paper(2))), NOW, write=select_draft, slot="paper")
-            threads.status.side_effect = ["PUBLISHED", "FINISHED"]
+            threads.status.side_effect = ["PUBLISHED", "FINISHED", "FINISHED", "FINISHED"]
             self.assertEqual(deliver(journal, threads, Mock(return_value=collection(paper(3))), NOW,
                                      write=select_draft, slot="weekly")["status"], "published")
+            self.assertEqual(journal.read()[0][f"{DAY}:paper"]["status"], "reply_pending")
+            threads.create_reply.assert_called_once_with(paper(3)["url"], reply_to_id="34")
+            self.assertEqual(deliver(journal, threads, Mock(), NOW, write=select_draft, slot="paper")["status"],
+                             "published")
             self.assertEqual(deliver(journal, threads, Mock(), NOW, write=select_draft, slot="paper")["status"],
                              "already_published")
-        self.assertEqual({key: post["post_id"] for key, post in journal.read()[0].items()},
+        posts = journal.read()[0]
+        self.assertEqual({key: post["post_id"] for key, post in posts.items()},
                          {DAY: "32", f"{DAY}:paper": "33", f"{DAY}:weekly": "34"})
-        self.assertEqual([call.args[0] for call in threads.publish.call_args_list], ["22", "23", "24"])
+        self.assertEqual(posts[f"{DAY}:paper"]["reply_post_id"], "36")
+        self.assertEqual(posts[f"{DAY}:weekly"]["reply_post_id"], "35")
+        self.assertEqual([call.args[0] for call in threads.publish.call_args_list], ["22", "23", "24", "25", "26"])
 
     def test_other_slot_pauses_the_paper_until_its_container_has_definitively_failed(self):
         for terminal in ("EXPIRED", "ERROR"):
@@ -257,9 +271,10 @@ class DailyPaperTests(TestCase):
                 self.assertTrue(journal.write({DAY: {"status": "publishing", "container_id": "22"}}, None))
                 threads = Mock(spec=Threads)
                 threads.create.return_value = "23"
-                threads.publish.return_value = "33"
+                threads.create_reply.return_value = "24"
+                threads.publish.side_effect = ["33", "34"]
                 threads.publication_time.return_value = None
-                threads.status.side_effect = ["IN_PROGRESS", terminal, "FINISHED"]
+                threads.status.side_effect = ["IN_PROGRESS", terminal, "FINISHED", "FINISHED"]
                 collect = Mock(return_value=collection(paper()))
                 with patch("feedroom.publishing.sleep"):
                     with self.assertRaisesRegex(ThreadsError, "unresolved"):
@@ -268,4 +283,5 @@ class DailyPaperTests(TestCase):
                     self.assertEqual(deliver(journal, threads, collect, NOW, write=select_draft, slot="paper")["status"],
                                      "published")
                 self.assertEqual(journal.read()[0][DAY]["reason"], terminal)
-                threads.publish.assert_called_once_with("23")
+                self.assertEqual(journal.read()[0][f"{DAY}:paper"]["reply_post_id"], "34")
+                self.assertEqual([call.args[0] for call in threads.publish.call_args_list], ["23", "24"])

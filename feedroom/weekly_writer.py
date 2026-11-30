@@ -32,17 +32,17 @@ MAX_POST_CHARS = 500
 
 
 def _caption_heading(start: datetime, cutoff: datetime) -> str:
-    cutoff_day = cutoff.astimezone(HKT).date().isoformat()
-    period = f"{start.astimezone(HKT):%m/%d}–{cutoff.astimezone(HKT):%m/%d}（香港時間）"
-    return f"{cutoff_day}\n每週 AI 摘要｜{period}"
+    # The visible label is the cutoff week. `start` keeps the call shape used by selection.
+    del start
+    iso = cutoff.astimezone(HKT).date().isocalendar()
+    return f"{iso.year}-W{iso.week:02d} | 一週回看"
 
 
 def format_weekly_post(headlines: list[tuple[str, str]], *, cutoff: datetime, start: datetime) -> str | None:
-    """Format the weekly caption and source links within Threads' text limit."""
+    """Format the weekly caption within Threads' text limit. Source URLs go in the reply."""
 
-    lines = [_caption_heading(start, cutoff)]
-    for headline, url in headlines:
-        lines.extend((f"• {headline}", url))
+    lines = [_caption_heading(start, cutoff), ""]
+    lines.extend(f"- {headline}" for headline, _url in headlines)
     text = "\n".join(lines)
     return text if thread_length(text) <= MAX_POST_CHARS else None
 
@@ -195,12 +195,13 @@ def _validate(reply: dict, events: dict[str, dict], *, start: datetime, cutoff: 
         event, headline, *_ = story
         entry = (headline, event["primary"]["url"])
         candidate_post = format_weekly_post([*captions, entry], cutoff=cutoff, start=start)
-        if candidate_post is not None:
+        candidate_reply = "\n".join(url for _, url in (*captions, entry))
+        if candidate_post is not None and thread_length(candidate_reply) <= MAX_POST_CHARS:
             included.append(story)
             captions.append(entry)
             post = candidate_post
     if post is None:
-        raise EditorialError("Choose a shorter headline or a story with a shorter source link to fit the caption budget.")
+        raise EditorialError("Choose fewer stories so the caption and the source-link reply both fit.")
 
     cards: list[Card] = []
     related: set[str] = set()
@@ -243,12 +244,11 @@ def write_weekly_draft(
             "start": start.astimezone(HKT).isoformat(),
             "cutoff": cutoff.astimezone(HKT).isoformat(),
         },
-        "caption_budget": MAX_POST_CHARS - thread_length(_caption_heading(start, cutoff)),
+        "caption_budget": MAX_POST_CHARS - thread_length(_caption_heading(start, cutoff) + "\n"),
         "events": [
             {
                 "event_id": event_id,
                 "daily_backed": event["daily_backed"],
-                "source_link_chars": thread_length(event["primary"]["url"]),
                 "primary_source": event["primary_source"],
             }
             for event_id, event in events.items()

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from feedroom.collector import candidate
 from feedroom.evidence import ArticleReader
-from feedroom.weekly_writer import _complete_weekly, write_weekly_draft
+from feedroom.weekly_writer import _complete_weekly, format_weekly_post, write_weekly_draft
 from feedroom.writer import EditorialError
 
 
@@ -37,6 +37,12 @@ def evidence(item, *, article=""):
 
 
 class WeeklyWriterTests(TestCase):
+    def test_week_label_uses_the_iso_week_of_the_hong_kong_cutoff(self):
+        start = datetime(2026, 12, 28, 16, tzinfo=UTC)
+        cutoff = datetime(2027, 1, 3, 10, tzinfo=UTC)
+        text = format_weekly_post([("甲項研究", "https://example.com/a")], cutoff=cutoff, start=start)
+        self.assertEqual(text, "2026-W53 | 一週回看\n\n- 甲項研究")
+
     def test_builds_adjacent_same_headline_cards_and_weekly_caption(self):
         first = story("Alpha")
         second = story("Bravo", day="2026-11-20")
@@ -67,9 +73,10 @@ class WeeklyWriterTests(TestCase):
         self.assertIsNotNone(draft)
         self.assertEqual(
             draft.text,
-            "2026-11-22\n每週 AI 摘要｜11/16–11/22（香港時間）\n"
-            "• Alpha 推出新方法\nhttps://example.com/alpha\n"
-            "• Bravo 更新模型\nhttps://example.com/bravo",
+            "2026-W47 | 一週回看\n"
+            "\n"
+            "- Alpha 推出新方法\n"
+            "- Bravo 更新模型",
         )
         self.assertEqual([card.headline for card in draft.cards], [
             "Alpha 推出新方法", "Alpha 推出新方法", "Bravo 更新模型",
@@ -169,7 +176,7 @@ class WeeklyWriterTests(TestCase):
         self.assertEqual(draft.cards[0].summary, good["summary"])
         self.assertIn("primary source", model.call_args.args[1])
 
-    def test_long_source_urls_keep_highest_priority_stories_that_fit(self):
+    def test_long_source_urls_stay_out_of_the_caption(self):
         stories = [candidate("Example", f"Topic {index}", f"https://example.com/{index}/" + "x" * 135,
                              "2026-11-19", "The report explains a new method.", 8, section="latest") for index in range(3)]
         reply = {"items": [{"event_id": f"W{index}", "headline": f"{headline}嘅新研究",
@@ -179,11 +186,27 @@ class WeeklyWriterTests(TestCase):
               patch("feedroom.weekly_writer._complete_weekly", return_value=reply) as model):
             draft = write_weekly_draft([([item], index < 2) for index, item in enumerate(stories)], start=START, cutoff=CUTOFF)
 
-        self.assertEqual(draft.source_urls, tuple(item["url"] for item in stories[:2]))
-        self.assertEqual(len(draft.cards), 4)
-        self.assertNotIn(stories[2]["id"], draft.related_ids)
-        self.assertGreater(model.call_args.args[0]["events"][0]["source_link_chars"], 150)
+        self.assertEqual(draft.source_urls, tuple(item["url"] for item in stories))
+        self.assertEqual(len(draft.cards), 6)
+        self.assertIn(stories[2]["id"], draft.related_ids)
+        self.assertNotIn("https://", draft.text)
+        self.assertNotIn("source_link_chars", model.call_args.args[0]["events"][0])
         model.assert_called_once()
+
+    def test_a_source_link_that_does_not_fit_in_the_reply_is_skipped(self):
+        huge = candidate("Example", "Huge link", "https://example.com/" + "x" * 500,
+                         "2026-11-19", "The report explains a new method.", 8, section="latest")
+        short = candidate("Example", "Short link", "https://example.com/short",
+                          "2026-11-19", "The report explains a new method.", 8, section="latest")
+        reply = {"items": [
+            {"event_id": "W1", "headline": "甲項研究", "summary": "研究員公布評測方法。", "detail": None},
+            {"event_id": "W2", "headline": "乙項研究", "summary": "團隊公開測試條件。", "detail": None},
+        ]}
+        with (patch.object(ArticleReader, "text", return_value=""),
+              patch("feedroom.weekly_writer._complete_weekly", return_value=reply)):
+            draft = write_weekly_draft([([huge], True), ([short], True)], start=START, cutoff=CUTOFF)
+        self.assertEqual(draft.source_urls, (short["url"],))
+        self.assertNotIn("https://", draft.text)
 
     def test_supplement_primary_can_be_read_after_eight_daily_candidates_are_shortlisted(self):
         def article(index):
@@ -231,4 +254,7 @@ class WeeklyWriterTests(TestCase):
         self.assertEqual(item_schema["properties"]["detail"]["type"], ["string", "null"])
         self.assertEqual(item_schema["required"], ["event_id", "headline", "summary", "detail"])
         self.assertIn("每週", body["messages"][0]["content"])
+        self.assertIn("一週回看", body["messages"][0]["content"])
+        self.assertIn("帖文回覆", body["messages"][0]["content"])
+        self.assertNotIn("source_link_chars", body["messages"][0]["content"])
         self.assertNotIn("max_tokens", body)
