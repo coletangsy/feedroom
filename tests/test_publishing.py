@@ -13,8 +13,9 @@ from unittest.mock import Mock, call, patch
 from feedroom.briefing import Draft, select_draft
 from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, candidate
+from feedroom.evidence import arxiv_story_key
 from feedroom.journal import LocalJournal
-from feedroom.publishing import deliver
+from feedroom.publishing import deliver, used_story_keys
 from feedroom.threads import Threads, ThreadsError
 
 NOW = datetime(2026, 11, 19, 17, tzinfo=UTC)
@@ -497,6 +498,40 @@ class PublishingTests(unittest.TestCase):
             deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
         self.threads.create.assert_called_once()
         self.threads.publish.assert_called_once_with("22")
+        seen = used_story_keys(self.journal.read()[0], "2026-11-21")
+        self.assertIn(item["id"], seen)
+        self.assertIn(item["title_id"], seen)
+        self.assertIn(arxiv_story_key(item["url"]), seen)
+
+    def test_failed_reply_keeps_a_published_root_seen_and_skips_unpublished_failures(self):
+        item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
+        unpublished = story("Other paper", "https://arxiv.org/abs/2611.00002")
+        self.assertTrue(self.journal.write({
+            f"{DAY}:paper": {
+                "status": "reply_publishing", "post_id": "33", "reply_container_id": "23",
+                "source_url": item["url"], "candidate_id": item["id"], "title_id": item["title_id"],
+                "text": "paper", "prepared_at": "1",
+            },
+            "2026-11-19": {
+                "status": "failed", "candidate_id": unpublished["id"], "title_id": unpublished["title_id"],
+                "source_url": unpublished["url"],
+            },
+        }, None))
+        self.threads.status.return_value = "ERROR"
+
+        with self.assertRaisesRegex(ThreadsError, "ended in ERROR"):
+            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=lambda *_args, **_kwargs: None,
+                    slot="paper")
+
+        saved = self.journal.read()[0][f"{DAY}:paper"]
+        self.assertEqual((saved["status"], saved["post_id"]), ("failed", "33"))
+        self.threads.publish.assert_not_called()
+        self.threads.create.assert_not_called()
+        seen = used_story_keys(self.journal.read()[0], "2026-11-21")
+        self.assertIn(item["id"], seen)
+        self.assertIn(arxiv_story_key(item["url"]), seen)
+        self.assertNotIn(unpublished["id"], seen)
+        self.assertNotIn(arxiv_story_key(unpublished["url"]), seen)
 
     def test_lost_reply_publish_is_recovered_without_a_second_root(self):
         item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")

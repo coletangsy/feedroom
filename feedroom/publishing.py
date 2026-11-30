@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
 
-from .briefing import HKT, Card
+from .briefing import HKT, Card, thread_length
 from .card_render import render_cards
 from .evidence import arxiv_story_key
 from .journal import JournalError
@@ -111,11 +111,33 @@ def record_publication(journal, threads, day: str, post_id: str) -> None:
         return
 
 
-PAPER_REPLY_STATUSES = {"reply_pending", "reply_ready", "reply_publishing"}
+REPLY_SLOTS = {"paper", "weekly"}
+REPLY_STATUSES = {"reply_pending", "reply_ready", "reply_publishing"}
 
 
 def _paper_result(day: str, post_id: str, status: str) -> dict:
     return {"status": status, "day": day, "post_id": post_id, "collection_errors": []}
+
+
+def reply_text(key: str, post: dict) -> str:
+    """The public source links for a post whose caption does not contain them."""
+
+    slot = key.partition(":")[2]
+    if slot == "paper":
+        url = post.get("source_url")
+        if not isinstance(url, str) or not url:
+            raise ThreadsError(f"The afternoon paper post {key} has no source URL for its reply.")
+        return url
+    if slot != "weekly":
+        raise ThreadsError(f"The post {key} has no source reply.")
+    urls = post.get("source_urls") or ()
+    lines = [url for url in urls if isinstance(url, str) and url]
+    if not lines:
+        raise ThreadsError(f"The weekly post {key} has no source URL for its reply.")
+    text = "\n".join(lines)
+    if thread_length(text) > 500:
+        raise ThreadsError(f"The weekly source links for {key} do not fit in a reply.")
+    return text
 
 
 def save_root_awaiting_reply(journal, threads, day: str, post_id: str) -> None:
@@ -160,20 +182,18 @@ def save_reply(journal, day: str, reply_post_id: str) -> None:
     raise ThreadsError(f"Could not save the reply ID for {day}.")
 
 
-def continue_paper_reply(journal, threads, key: str) -> dict | None:
-    """Send the paper URL reply. These statuses do not block the morning digest."""
+def continue_reply(journal, threads, key: str) -> dict | None:
+    """Send the source-link reply. These statuses do not block the morning digest."""
 
     posts, revision = journal.read()
     post = posts[key]
     status = post["status"]
-    url = post.get("source_url")
-    if not isinstance(url, str) or not url:
-        raise ThreadsError(f"The afternoon paper post {key} has no source URL for its reply.")
+    text = reply_text(key, post)
     day = key.partition(":")[0]
     root_id = post.get("post_id")
 
     if status == "reply_pending":
-        container_id = threads.create_reply(url, reply_to_id=root_id)
+        container_id = threads.create_reply(text, reply_to_id=root_id)
         ready = {**post, "status": "reply_ready", "reply_container_id": container_id}
         journal.write({**posts, key: ready}, revision)
         return None
@@ -198,7 +218,7 @@ def continue_paper_reply(journal, threads, key: str) -> dict | None:
     if status == "reply_publishing":
         container_status = threads.status(post["reply_container_id"])
         if container_status == "PUBLISHED":
-            reply_post_id = threads.find_reply(root_id, url)
+            reply_post_id = threads.find_reply(root_id, text)
             save_reply(journal, key, reply_post_id)
             return _paper_result(day, root_id, "reconciled")
         if container_status in {"ERROR", "EXPIRED"}:
@@ -222,7 +242,8 @@ def draft_expired(key: str, status: str, day: str) -> bool:
 def used_story_keys(posts: dict, day: str) -> set[str]:
     keys = set()
     for key, post in posts.items():
-        if post["status"] == "failed" or draft_expired(key, post["status"], day):
+        # A failed reply still leaves the published root public, so its story stays seen.
+        if (post["status"] == "failed" and not post.get("post_id")) or draft_expired(key, post["status"], day):
             continue
         related = post.get("related_ids") or ()
         keys.update(value for value in (post.get("candidate_id"), post.get("title_id"), *related)
@@ -258,7 +279,7 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
                 if cards := post.get("cards"):
                     media_match["media_type"] = "IMAGE" if len(cards) == 1 else "CAROUSEL_ALBUM"
                 post_id = threads.find_post(post["text"], post["prepared_at"], link_attachment=attachment, **media_match)
-                if pending.partition(":")[2] == "paper":
+                if pending.partition(":")[2] in REPLY_SLOTS:
                     save_root_awaiting_reply(journal, threads, pending, post_id)
                     continue
                 record_publication(journal, threads, pending, post_id)
@@ -272,10 +293,11 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
                 raise ThreadsError(f"Publication for {pending} is unresolved. The existing container must be checked before sending again.")
             continue
 
-        if slot == "paper":
-            reply_key = next((key for key, item in sorted(posts.items()) if item.get("status") in PAPER_REPLY_STATUSES), None)
+        if slot in REPLY_SLOTS:
+            reply_key = next((key for key, item in sorted(posts.items())
+                              if item.get("status") in REPLY_STATUSES and key.endswith(f":{slot}")), None)
             if reply_key is not None:
-                outcome = continue_paper_reply(journal, threads, reply_key)
+                outcome = continue_reply(journal, threads, reply_key)
                 if outcome is not None and reply_key == post_key:
                     if result is not None:
                         outcome["collection_errors"] = result["collection_errors"]
@@ -331,9 +353,8 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
             if not journal.write({**posts, post_key: {**post, "status": "publishing"}}, revision):
                 continue
             post_id = threads.publish(container_id)
-            if slot == "paper":
-                if not isinstance(post.get("source_url"), str) or not post["source_url"]:
-                    raise ThreadsError(f"The afternoon paper post for {day} has no source URL for its reply.")
+            if slot in REPLY_SLOTS:
+                reply_text(post_key, post)
                 save_root_awaiting_reply(journal, threads, post_key, post_id)
                 continue
             record_publication(journal, threads, post_key, post_id)

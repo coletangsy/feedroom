@@ -8,7 +8,7 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 | --- | --- | --- |
 | [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
 | [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文同兩行文字；原文連結在回覆 |
-| [一週回看](#一週回看) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡 |
+| [一週回看](#一週回看) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡；原文連結在回覆 |
 
 ### 每日 AI 摘要
 
@@ -50,7 +50,7 @@ https://arxiv.org/abs/2609.11115
 
 ### 一週回看
 
-一週回看取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。第一行用截稿日的 ISO 週次。正文只列標題，原文連結在圖卡。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年第 47 週的預覽，包含三則消息、六張圖卡。
+一週回看取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。第一行用截稿日的 ISO 週次。正文只列標題。圖卡交代消息，但不顯示網址；原文連結在帖文下的回覆，每則一行。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年第 47 週的預覽，包含三則消息、六張圖卡。
 
 ```text
 2026-W47 | 一週回看
@@ -60,7 +60,13 @@ https://arxiv.org/abs/2609.11115
 - Google 在 Gemini API 預覽推出 Tool Retrieval
 ```
 
-[分散式 KV 快取原文](https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill/) · [Textract Insights 原文](https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents/) · [Tool Retrieval 原文](https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval/)
+回覆：
+
+```text
+https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill/
+https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents/
+https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval/
+```
 
 兩張 Textract Insights 圖卡共用標題，摘要各自聚焦於推出內容及使用方法。
 
@@ -118,7 +124,7 @@ docker run --rm --init --ipc=host --network none \
 
 `weekly-preview` 以香港時間週一 00:00 至指定截稿時間試排選題。SQLite 紀錄中，實際在期內發佈的日更可以納入，原文早於本週亦可。週報最多三則，其中最多一則可從本週發佈的原文補選。只有日期的來源按香港日曆日比較。缺少 Threads 發佈時間的舊紀錄視為時間未確認。Hacker News 提交時間及 TLDR、DAIR.AI 的週刊日期均無法確認原文日期。
 
-每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文包含涵蓋日期與原文網址，並在 500 字元內按重要性保留可容納的故事。
+每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文列出標題，原文網址在回覆。標題和回覆各自要放進 500 字元內，並按重要性保留可容納的故事。
 
 設定 `OPENROUTER_API_KEY`、`OPENROUTER_MODEL` 及 `THREADS_ACCOUNT_ID` 後，可用下列指令生成草稿。`--daily-journal` 可指定現有 SQLite 紀錄，CLI 以唯讀模式開啟。加上 `--candidates` 可重播既有的 `feedroom collect` JSON，並補讀清單缺少的已發佈日更原文。需要圖卡時提供新的 `--cards-dir`。
 
@@ -127,7 +133,7 @@ feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
   --daily-journal state/threads.sqlite3 --cards-dir build/weekly-2026-11-22
 ```
 
-週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預定時段及預設截稿均為週日 18:00 HKT。現行 Mac 排程已備妥週報設定，待下午論文摘要驗收後啟用。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。空週會跳過。
+週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預定時段及預設截稿均為週日 18:00 HKT。現行 Mac 排程已備妥週報設定，待下午論文摘要驗收後啟用。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。若根帖文已刊出而原文連結回覆未完成，會先補上回覆，不會再發一次根帖文。空週會跳過。
 
 ### 用 R2 發佈圖卡
 
@@ -151,7 +157,7 @@ docker compose --profile cards run --rm feedroom-cards publish --with-cards
 
 ### Threads 帳戶與試帖
 
-在 Meta 建立 Threads App，用已加入的 tester 帳戶作首次驗證。將該帳戶的數字使用者 ID 填入 `THREADS_ACCOUNT_ID`，並將同一帳戶的長效 Threads User Access Token 填入 `THREADS_ACCESS_TOKEN`。Token 需具備 `threads_basic`、`threads_content_publish` 和 `threads_manage_replies`。下午論文的原文連結以回覆送出，需要最後一項權限。由操作者在到期前用 Meta 的 `refresh_access_token` 更新憑證。 [Meta 開始使用](https://developers.facebook.com/documentation/threads/get-started) · [發佈權限](https://developers.facebook.com/documentation/threads/posts#permissions)
+在 Meta 建立 Threads App，用已加入的 tester 帳戶作首次驗證。將該帳戶的數字使用者 ID 填入 `THREADS_ACCOUNT_ID`，並將同一帳戶的長效 Threads User Access Token 填入 `THREADS_ACCESS_TOKEN`。Token 需具備 `threads_basic`、`threads_content_publish` 和 `threads_manage_replies`。下午論文同週報的原文連結以回覆送出，需要最後一項權限。由操作者在到期前用 Meta 的 `refresh_access_token` 更新憑證。 [Meta 開始使用](https://developers.facebook.com/documentation/threads/get-started) · [發佈權限](https://developers.facebook.com/documentation/threads/posts#permissions)
 
 確認編輯預覽和目標帳戶後，執行以下指令發佈試帖。成功時 CLI 會回傳 `published` 和 `post_id`。
 

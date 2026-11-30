@@ -238,21 +238,21 @@ class DailyPaperTests(TestCase):
         journal = LocalJournal(self.root / "threads.sqlite3", "11")
         threads = Mock(spec=Threads)
         threads.create.side_effect = ["22", "23", "24"]
-        threads.create_reply.return_value = "25"
+        threads.create_reply.side_effect = ["25", "26"]
         threads.status.return_value = "FINISHED"
         threads.publication_time.return_value = None
-        threads.publish.side_effect = ["32", ThreadsError("connection lost"), "34", "35"]
+        threads.publish.side_effect = ["32", ThreadsError("connection lost"), "34", "35", "36"]
         threads.find_post.return_value = "33"
         with patch("feedroom.publishing.sleep"):
             self.assertEqual(deliver(journal, threads, Mock(return_value=collection(paper(1))), NOW,
                                      write=select_draft)["status"], "published")
             with self.assertRaisesRegex(ThreadsError, "connection lost"):
                 deliver(journal, threads, Mock(return_value=collection(paper(2))), NOW, write=select_draft, slot="paper")
-            threads.status.side_effect = ["PUBLISHED", "FINISHED", "FINISHED"]
+            threads.status.side_effect = ["PUBLISHED", "FINISHED", "FINISHED", "FINISHED"]
             self.assertEqual(deliver(journal, threads, Mock(return_value=collection(paper(3))), NOW,
                                      write=select_draft, slot="weekly")["status"], "published")
             self.assertEqual(journal.read()[0][f"{DAY}:paper"]["status"], "reply_pending")
-            threads.create_reply.assert_not_called()
+            threads.create_reply.assert_called_once_with(paper(3)["url"], reply_to_id="34")
             self.assertEqual(deliver(journal, threads, Mock(), NOW, write=select_draft, slot="paper")["status"],
                              "published")
             self.assertEqual(deliver(journal, threads, Mock(), NOW, write=select_draft, slot="paper")["status"],
@@ -260,8 +260,9 @@ class DailyPaperTests(TestCase):
         posts = journal.read()[0]
         self.assertEqual({key: post["post_id"] for key, post in posts.items()},
                          {DAY: "32", f"{DAY}:paper": "33", f"{DAY}:weekly": "34"})
-        self.assertEqual(posts[f"{DAY}:paper"]["reply_post_id"], "35")
-        self.assertEqual([call.args[0] for call in threads.publish.call_args_list], ["22", "23", "24", "25"])
+        self.assertEqual(posts[f"{DAY}:paper"]["reply_post_id"], "36")
+        self.assertEqual(posts[f"{DAY}:weekly"]["reply_post_id"], "35")
+        self.assertEqual([call.args[0] for call in threads.publish.call_args_list], ["22", "23", "24", "25", "26"])
 
     def test_other_slot_pauses_the_paper_until_its_container_has_definitively_failed(self):
         for terminal in ("EXPIRED", "ERROR"):

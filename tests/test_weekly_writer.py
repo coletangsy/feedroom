@@ -193,6 +193,21 @@ class WeeklyWriterTests(TestCase):
         self.assertNotIn("source_link_chars", model.call_args.args[0]["events"][0])
         model.assert_called_once()
 
+    def test_a_source_link_that_does_not_fit_in_the_reply_is_skipped(self):
+        huge = candidate("Example", "Huge link", "https://example.com/" + "x" * 500,
+                         "2026-11-19", "The report explains a new method.", 8, section="latest")
+        short = candidate("Example", "Short link", "https://example.com/short",
+                          "2026-11-19", "The report explains a new method.", 8, section="latest")
+        reply = {"items": [
+            {"event_id": "W1", "headline": "甲項研究", "summary": "研究員公布評測方法。", "detail": None},
+            {"event_id": "W2", "headline": "乙項研究", "summary": "團隊公開測試條件。", "detail": None},
+        ]}
+        with (patch.object(ArticleReader, "text", return_value=""),
+              patch("feedroom.weekly_writer._complete_weekly", return_value=reply)):
+            draft = write_weekly_draft([([huge], True), ([short], True)], start=START, cutoff=CUTOFF)
+        self.assertEqual(draft.source_urls, (short["url"],))
+        self.assertNotIn("https://", draft.text)
+
     def test_supplement_primary_can_be_read_after_eight_daily_candidates_are_shortlisted(self):
         def article(index):
             return candidate("OpenAI", f"Topic {index}", f"https://openai.com/index/topic-{index}",
@@ -240,5 +255,6 @@ class WeeklyWriterTests(TestCase):
         self.assertEqual(item_schema["required"], ["event_id", "headline", "summary", "detail"])
         self.assertIn("每週", body["messages"][0]["content"])
         self.assertIn("一週回看", body["messages"][0]["content"])
+        self.assertIn("帖文回覆", body["messages"][0]["content"])
         self.assertNotIn("source_link_chars", body["messages"][0]["content"])
         self.assertNotIn("max_tokens", body)

@@ -331,8 +331,9 @@ class WeeklyPublishTests(TestCase):
         self.media.upload.return_value = ("https://media.example/one", "https://media.example/two")
         self.threads.create_image.side_effect = ["31", "32"]
         self.threads.create_carousel.return_value = "41"
-        self.threads.status.side_effect = ["FINISHED", "FINISHED", "FINISHED", "PUBLISHED"]
-        self.threads.publish.side_effect = ThreadsError("connection lost")
+        self.threads.create_reply.return_value = "71"
+        self.threads.status.side_effect = ["FINISHED", "FINISHED", "FINISHED", "PUBLISHED", "FINISHED"]
+        self.threads.publish.side_effect = [ThreadsError("connection lost"), "61"]
         self.threads.find_post.return_value = "51"
         self.threads.publication_time.return_value = None
         with (patch("feedroom.weekly_writer.ArticleReader.text", return_value=""),
@@ -345,7 +346,7 @@ class WeeklyPublishTests(TestCase):
             self.assertEqual([card.summary for card in cards], [first, second])
             self.assertEqual(render.call_args.kwargs, {"weekly": True})
             self.clock.now.return_value = self.MONDAY
-            self.run_weekly("--as-of", self.CUTOFF, expected="reconciled")
+            self.run_weekly("--as-of", self.CUTOFF)
             self.run_weekly("--as-of", self.CUTOFF, expected="already_published")
         self.collect.assert_called_once()
         self.assertEqual(self.collect.call_args.kwargs["as_of"].isoformat(), self.CUTOFF)
@@ -353,27 +354,30 @@ class WeeklyPublishTests(TestCase):
         self.assertEqual(posts["2026-11-19"], old)
         self.assertEqual(set(posts), {"2026-11-19", f"{self.SUNDAY}:weekly"})
         saved = posts[f"{self.SUNDAY}:weekly"]
-        self.assertEqual((saved["post_id"], saved["status"]), ("51", "published"))
+        self.assertEqual((saved["post_id"], saved["reply_post_id"], saved["status"]), ("51", "61", "published"))
         self.assertNotIn(item["url"], saved["text"])
         self.assertIn(item["url"], saved["source_urls"])
         self.assertTrue(saved["text"].startswith("2026-W47 | 一週回看"))
+        self.threads.create_reply.assert_called_once_with(item["url"], reply_to_id="51")
         self.assertEqual(self.threads.create_image.call_args_list, [
             call("https://media.example/one", alt_text=f"{headline}\n{first}\nFixture", carousel_item=True),
             call("https://media.example/two", alt_text=f"{headline}\n{second}\nFixture", carousel_item=True),
         ])
         self.threads.create_carousel.assert_called_once_with(saved["text"], ("31", "32"), topic_tag="AI Threads")
-        self.threads.publish.assert_called_once_with("41")
+        self.assertEqual(self.threads.publish.call_args_list, [call("41"), call("71")])
         self.threads.find_post.assert_called_once_with(saved["text"], str(int(self.TIME.timestamp())),
                                                        link_attachment=None, media_type="CAROUSEL_ALBUM")
 
     def test_daily_run_does_not_expire_sunday_weekly_draft_before_a_monday_retry(self):
         item = article("release", "2026-11-20")
         card = build_card("開源模型有更新", item, "開發團隊公佈新版。")
-        draft = CardDraft(item["id"], item["title_id"], f"{self.SUNDAY}\n每週 AI 摘要", cards=(card,))
+        draft = CardDraft(item["id"], item["title_id"], f"{self.SUNDAY}\n每週 AI 摘要", cards=(card,),
+                          source_url=item["url"], source_urls=(item["url"],))
         self.media.upload.return_value = ("https://media.example/one",)
         self.threads.create_image.return_value = "41"
-        self.threads.status.side_effect = ["IN_PROGRESS"] * 5 + ["FINISHED"]
-        self.threads.publish.return_value = "51"
+        self.threads.create_reply.return_value = "61"
+        self.threads.status.side_effect = ["IN_PROGRESS"] * 5 + ["FINISHED", "FINISHED"]
+        self.threads.publish.side_effect = ["51", "52"]
         self.threads.publication_time.return_value = None
         with (patch("feedroom.cli.write_weekly_draft", return_value=draft),
               patch("feedroom.publishing.render_cards", return_value=(Path("01.png"),))):
@@ -384,7 +388,8 @@ class WeeklyPublishTests(TestCase):
             self.run_weekly("--as-of", self.CUTOFF)
         self.collect.assert_called_once()
         self.threads.create_image.assert_called_once()
-        self.threads.publish.assert_called_once_with("41")
+        self.assertEqual(self.threads.publish.call_args_list, [call("41"), call("61")])
+        self.threads.create_reply.assert_called_once_with(item["url"], reply_to_id="51")
 
     def test_explicit_sunday_cutoff_is_required_after_midnight(self):
         self.clock.now.return_value = self.MONDAY

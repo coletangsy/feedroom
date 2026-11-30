@@ -39,7 +39,7 @@ def _caption_heading(start: datetime, cutoff: datetime) -> str:
 
 
 def format_weekly_post(headlines: list[tuple[str, str]], *, cutoff: datetime, start: datetime) -> str | None:
-    """Format the weekly caption within Threads' text limit. Source URLs stay on the cards."""
+    """Format the weekly caption within Threads' text limit. Source URLs go in the reply."""
 
     lines = [_caption_heading(start, cutoff), ""]
     lines.extend(f"- {headline}" for headline, _url in headlines)
@@ -195,12 +195,13 @@ def _validate(reply: dict, events: dict[str, dict], *, start: datetime, cutoff: 
         event, headline, *_ = story
         entry = (headline, event["primary"]["url"])
         candidate_post = format_weekly_post([*captions, entry], cutoff=cutoff, start=start)
-        if candidate_post is not None:
+        candidate_reply = "\n".join(url for _, url in (*captions, entry))
+        if candidate_post is not None and thread_length(candidate_reply) <= MAX_POST_CHARS:
             included.append(story)
             captions.append(entry)
             post = candidate_post
     if post is None:
-        raise EditorialError("Choose a shorter headline so the selected stories fit the caption budget.")
+        raise EditorialError("Choose fewer stories so the caption and the source-link reply both fit.")
 
     cards: list[Card] = []
     related: set[str] = set()

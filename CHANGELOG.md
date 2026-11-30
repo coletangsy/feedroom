@@ -4,8 +4,10 @@
 
 ### Changed
 
-- Format the daily post as `YYYY-MM-DD | 每日 AI 摘要` with hyphen headlines, and the weekly post as `YYYY-Www | 一週回看`. Source URLs stay on the cards. The weekly card label is 「一週回看」.
+- Format the daily post as `YYYY-MM-DD | 每日 AI 摘要` with hyphen headlines, and the weekly post as `YYYY-Www | 一週回看`. The weekly card label is 「一週回看」.
 - Publish the afternoon paper as a title line and a Cantonese summary line. The arXiv URL is a reply under that post.
+- Reply to the weekly post with its source URLs, one per line. The caption and the card images do not carry those links.
+- Keep a published paper or weekly root in the seen set when its source-link reply ends in `ERROR` or `EXPIRED`.
 
 ### Fixed
 
