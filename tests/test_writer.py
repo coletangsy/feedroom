@@ -23,7 +23,7 @@ DRAFT = {
         "headline": "研究團隊發佈新模型，指準確率有 72%",
     }],
 }
-TEXT = "2026-11-20\n• 研究團隊發佈新模型，指準確率有 72%"
+TEXT = "2026-11-20 | 每日 AI 摘要\n\n- 研究團隊發佈新模型，指準確率有 72%"
 HEADLINES = ("甲項研究", "乙項研究", "丙項研究", "丁項研究", "戊項研究", "己項研究")
 
 
@@ -133,7 +133,7 @@ class WriterTests(TestCase):
         self.assertIn("E1", model.call_args.args[1])
         self.assertIn("null", model.call_args.args[1])
         self.assertEqual(draft.text.splitlines()[1:], [
-            "• 研究團隊發佈新模型", "• 資料庫推出備份工具",
+            "", "- 研究團隊發佈新模型", "- 資料庫推出備份工具",
         ])
         self.assertEqual(draft.source_urls, (ARTICLE["url"], OTHER["url"]))
         self.assertEqual([card.summary for card in draft.cards], [None, "測試準確率有 95%。"])
@@ -156,7 +156,7 @@ class WriterTests(TestCase):
             draft = write_draft(collected(ARTICLE), set(), include_cards=True)
 
         self.assertIn("40 characters", model.call_args.args[1])
-        self.assertEqual(draft.text, f"2026-11-20\n• {headline}")
+        self.assertEqual(draft.text, f"2026-11-20 | 每日 AI 摘要\n\n- {headline}")
         self.assertEqual(draft.cards[0].headline, headline)
         self.assertEqual(draft.cards[0].summary, summary)
 
@@ -168,7 +168,8 @@ class WriterTests(TestCase):
                 with patch("feedroom.writer.complete", return_value=reply):
                     result = write_draft(collected(*stories), set())
 
-                expected_text = "2026-11-20\n" + "\n".join(f"• {headline}" for headline in HEADLINES[:count])
+                expected_text = "2026-11-20 | 每日 AI 摘要\n\n" + "\n".join(
+                    f"- {headline}" for headline in HEADLINES[:count])
                 self.assertEqual(result.text, expected_text)
                 self.assertEqual(result.source_url, stories[0]["url"])
                 self.assertEqual(result.source_urls, tuple(item["url"] for item in stories))

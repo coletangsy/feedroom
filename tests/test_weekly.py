@@ -354,7 +354,9 @@ class WeeklyPublishTests(TestCase):
         self.assertEqual(set(posts), {"2026-11-19", f"{self.SUNDAY}:weekly"})
         saved = posts[f"{self.SUNDAY}:weekly"]
         self.assertEqual((saved["post_id"], saved["status"]), ("51", "published"))
-        self.assertIn(item["url"], saved["text"])
+        self.assertNotIn(item["url"], saved["text"])
+        self.assertIn(item["url"], saved["source_urls"])
+        self.assertTrue(saved["text"].startswith("2026-W47 | 一週回看"))
         self.assertEqual(self.threads.create_image.call_args_list, [
             call("https://media.example/one", alt_text=f"{headline}\n{first}\nFixture", carousel_item=True),
             call("https://media.example/two", alt_text=f"{headline}\n{second}\nFixture", carousel_item=True),

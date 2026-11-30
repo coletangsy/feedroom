@@ -21,7 +21,7 @@ class CardPreviewTests(TestCase):
         self.assertIn('<article class="card" data-edition="daily">', daily)
         self.assertIn('<span class="edition-label">每日 AI 摘要</span>', daily)
         self.assertIn('<article class="card" data-edition="weekly">', weekly)
-        self.assertIn('<span class="edition-label">每週 AI 摘要</span>', weekly)
+        self.assertIn('<span class="edition-label">一週回看</span>', weekly)
 
     def test_five_edited_items_share_one_order_between_text_cards_and_pngs(self):
         stories = daily_stories(5)
@@ -44,7 +44,9 @@ class CardPreviewTests(TestCase):
         response = json.loads(output.call_args.args[0])
         draft = response["draft"]
         headlines = [HEADLINES[index] for index in order]
-        self.assertEqual(draft["text"].splitlines(), ["2026-11-20", *[f"• {title}" for title in headlines]])
+        self.assertEqual(draft["text"].splitlines(), [
+            "2026-11-20 | 每日 AI 摘要", "", *[f"- {title}" for title in headlines],
+        ])
         self.assertEqual([card["headline"] for card in draft["cards"]], headlines)
         self.assertEqual([card["source_url"] for card in draft["cards"]], [stories[index]["url"] for index in order])
         self.assertEqual([card["summary"] for card in draft["cards"]], [item["summary"] for item in reply["items"]])
