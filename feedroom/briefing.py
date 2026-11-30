@@ -67,7 +67,7 @@ def preview_day(collected_at: str | None) -> str:
 
 
 def format_post(headlines: list[str], day: str) -> str | None:
-    text = "\n".join([day, *(f"• {headline}" for headline in headlines)])
+    text = "\n".join([f"{day} | 每日 AI 摘要", "", *(f"- {headline}" for headline in headlines)])
     return text if thread_length(text) <= 500 else None
 
 

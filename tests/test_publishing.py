@@ -47,7 +47,7 @@ class PublishingTests(unittest.TestCase):
         collect = Mock(return_value={**result(original), "collected_at": "2026-11-19T10:00:00Z"})
         post = deliver(self.journal, self.threads, collect, NOW, write=select_draft)
         self.assertEqual(post, {"status": "published", "day": DAY, "post_id": "33", "collection_errors": []})
-        self.threads.create.assert_called_once_with(f"{DAY}\n• {original['title']}", topic_tag="AI Threads")
+        self.threads.create.assert_called_once_with(f"{DAY} | 每日 AI 摘要\n\n- {original['title']}", topic_tag="AI Threads")
 
         reopened = LocalJournal(self.path, "11")
         self.assertEqual(deliver(reopened, self.threads, collect, NOW, write=select_draft)["status"], "already_published")
@@ -65,7 +65,7 @@ class PublishingTests(unittest.TestCase):
         published = deliver(self.journal, self.threads, collect, NOW, write=select_draft)
 
         selected = [lead, *other_stories[:5]]
-        expected_text = "\n".join([DAY, *(f"• {item['title']}" for item in selected)])
+        expected_text = "\n".join([f"{DAY} | 每日 AI 摘要", "", *(f"- {item['title']}" for item in selected)])
         self.assertEqual(published["status"], "published")
         self.assertEqual(self.journal.read()[0][DAY]["source_urls"], [item["url"] for item in selected])
         self.threads.create.assert_called_once_with(expected_text, topic_tag="AI Threads")
@@ -166,7 +166,7 @@ class PublishingTests(unittest.TestCase):
             call(urls[1], alt_text=f"{other['title']}\nSource", carousel_item=True),
         ])
         self.threads.create_carousel.assert_called_once_with(
-            f"{DAY}\n• {lead['title']}\n• {other['title']}", ("54", "13"), topic_tag="AI Threads",
+            f"{DAY} | 每日 AI 摘要\n\n- {lead['title']}\n- {other['title']}", ("54", "13"), topic_tag="AI Threads",
         )
         self.threads.create.assert_not_called()
         self.threads.publish.assert_called_once_with("22")
@@ -186,7 +186,7 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(self.journal.read()[0][DAY]["status"], "ready")
         self.threads.create_image.assert_called_once_with(
             "https://cards.example/01.png", alt_text="模型動態\nSource",
-            text=f"{DAY}\n• 模型動態", topic_tag="AI Threads",
+            text=f"{DAY} | 每日 AI 摘要\n\n- 模型動態", topic_tag="AI Threads",
         )
         self.threads.create.assert_not_called()
         self.threads.publish.assert_not_called()
@@ -220,7 +220,7 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(published["status"], "published")
         self.assertEqual([request.args[0] for request in self.threads.create_image.call_args_list], [urls[0], urls[1], urls[1]])
         self.threads.create_carousel.assert_called_once_with(
-            f"{DAY}\n• {first['title']}\n• {second['title']}", ("54", "13"), topic_tag="AI Threads",
+            f"{DAY} | 每日 AI 摘要\n\n- {first['title']}\n- {second['title']}", ("54", "13"), topic_tag="AI Threads",
         )
         self.threads.publish.assert_called_once_with("22")
 
@@ -311,7 +311,7 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(reconciled, {"status": "reconciled", "day": DAY, "post_id": "33"})
         self.threads.status.assert_called_with("22")
         self.threads.find_post.assert_called_once_with(
-            f"{DAY}\n• {original['title']}", str(int(NOW.timestamp())), link_attachment=None,
+            f"{DAY} | 每日 AI 摘要\n\n- {original['title']}", str(int(NOW.timestamp())), link_attachment=None,
         )
         self.threads.publish.assert_called_once_with("22")
         (posts, _) = self.journal.read()
@@ -395,7 +395,7 @@ class PublishingTests(unittest.TestCase):
         reading = story("閱讀一篇研究", "https://example.com/paper", section="reading")
         items = {**result(reading, story(summary="  "), story("🦀" * 200)), "collected_at": NOW.isoformat()}
         draft = select_draft(items, set())
-        self.assertEqual(draft.text, f"{DAY}\n• 閱讀一篇研究")
+        self.assertEqual(draft.text, f"{DAY} | 每日 AI 摘要\n\n- 閱讀一篇研究")
         self.assertEqual(draft.source_url, reading["url"])
 
     def test_preview_skips_a_title_that_would_exceed_the_post_limit(self):
@@ -409,7 +409,7 @@ class PublishingTests(unittest.TestCase):
         draft = select_draft(items, set())
 
         self.assertEqual(draft.source_urls, tuple(item["url"] for item in [*stories[:4], short]))
-        self.assertEqual(len(draft.text.splitlines()), 6)
+        self.assertEqual(len(draft.text.splitlines()), 7)
         self.assertLessEqual(len(draft.text), 500)
 
     def test_preview_uses_no_credentials_or_journal_and_reports_collection_errors(self):
@@ -441,3 +441,116 @@ class PublishingTests(unittest.TestCase):
         with self.assertRaises(ThreadsError) as caught:
             threads.publish("22")
         self.assertNotIn("synthetic", str(caught.exception))
+
+    def _paper_draft(self, item):
+        text = f"{DAY} | 今日讀一篇\n\n{item['title']}\n研究探討推論延遲。"
+        return Draft(item["id"], item["title_id"], text, (), made_with_ai=True,
+                     source_url=item["url"], source_urls=(item["url"],))
+
+    def test_paper_publish_replies_with_the_source_url(self):
+        item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
+        draft = self._paper_draft(item)
+        self.threads.create_reply.return_value = "23"
+        self.threads.publish.side_effect = ["33", "34"]
+
+        published = deliver(self.journal, self.threads, lambda _used: result(item), NOW,
+                            write=lambda *_args, **_kwargs: draft, slot="paper")
+
+        self.assertEqual(published, {"status": "published", "day": DAY, "post_id": "33", "collection_errors": []})
+        saved = self.journal.read()[0][f"{DAY}:paper"]
+        self.assertEqual(saved["reply_post_id"], "34")
+        self.threads.create.assert_called_once_with(draft.text, topic_tag="AI Threads")
+        self.threads.create_reply.assert_called_once_with(item["url"], reply_to_id="33")
+        self.assertEqual(self.threads.publish.call_args_list, [call("22"), call("23")])
+
+    def test_paper_reply_resumes_after_the_root_is_published(self):
+        item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
+        draft = self._paper_draft(item)
+        self.threads.create_reply.side_effect = [ThreadsError("Disconnected before reply"), "23"]
+        self.threads.publish.side_effect = ["33", "34"]
+        write = lambda *_args, **_kwargs: draft
+
+        with self.assertRaisesRegex(ThreadsError, "Disconnected before reply"):
+            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+        saved = self.journal.read()[0][f"{DAY}:paper"]
+        self.assertEqual((saved["status"], saved["post_id"]), ("reply_pending", "33"))
+
+        resumed = deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+
+        self.assertEqual(resumed["post_id"], "33")
+        self.assertEqual(self.journal.read()[0][f"{DAY}:paper"]["reply_post_id"], "34")
+        self.threads.create.assert_called_once()
+
+    def test_failed_reply_container_does_not_repost_the_root(self):
+        item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
+        draft = self._paper_draft(item)
+        self.threads.create_reply.return_value = "23"
+        self.threads.status.side_effect = ["FINISHED", "ERROR"]
+        write = lambda *_args, **_kwargs: draft
+
+        with self.assertRaisesRegex(ThreadsError, "ended in ERROR"):
+            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+        saved = self.journal.read()[0][f"{DAY}:paper"]
+        self.assertEqual((saved["status"], saved["post_id"]), ("failed", "33"))
+
+        with self.assertRaisesRegex(ThreadsError, "marked failed"):
+            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+        self.threads.create.assert_called_once()
+        self.threads.publish.assert_called_once_with("22")
+
+    def test_lost_reply_publish_is_recovered_without_a_second_root(self):
+        item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
+        draft = self._paper_draft(item)
+        self.threads.create_reply.return_value = "23"
+        self.threads.publish.side_effect = ["33", ThreadsError("Disconnected after POST")]
+        write = lambda *_args, **_kwargs: draft
+
+        with self.assertRaisesRegex(ThreadsError, "Disconnected"):
+            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+        self.assertEqual(self.journal.read()[0][f"{DAY}:paper"]["status"], "reply_publishing")
+
+        self.threads.status.return_value = "FINISHED"
+        with self.assertRaisesRegex(ThreadsError, "unresolved"):
+            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+        self.assertEqual(self.threads.publish.call_count, 2)
+
+        self.threads.status.return_value = "PUBLISHED"
+        self.threads.find_reply.return_value = "34"
+        recovered = deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+
+        self.assertEqual(recovered["status"], "reconciled")
+        self.assertEqual(recovered["post_id"], "33")
+        self.assertEqual(self.journal.read()[0][f"{DAY}:paper"]["reply_post_id"], "34")
+        self.threads.create.assert_called_once()
+        self.threads.find_reply.assert_called_once_with("33", item["url"])
+
+    def test_daily_publish_is_not_blocked_by_an_unfinished_paper_reply(self):
+        url = "https://arxiv.org/abs/2611.00001"
+        self.assertTrue(self.journal.write({f"{DAY}:paper": {
+            "status": "reply_pending", "post_id": "90", "text": "paper", "source_url": url,
+            "candidate_id": "paper-id", "prepared_at": "1",
+        }}, None))
+
+        published = deliver(self.journal, self.threads, lambda _used: result(story()), NOW, write=select_draft)
+
+        self.assertEqual(published["status"], "published")
+        self.threads.create_reply.assert_not_called()
+        self.assertEqual(self.journal.read()[0][f"{DAY}:paper"]["status"], "reply_pending")
+
+    def test_morning_run_keeps_a_published_paper_root_ready_for_its_reply(self):
+        url = "https://arxiv.org/abs/2611.00001"
+        text = f"{DAY} | 今日讀一篇\n\nTitle\n介紹。"
+        self.assertTrue(self.journal.write({f"{DAY}:paper": {
+            "status": "publishing", "container_id": "22", "text": text, "prepared_at": "1",
+            "source_url": url, "candidate_id": "paper",
+        }}, None))
+        self.threads.status.side_effect = ["PUBLISHED", "FINISHED"]
+        self.threads.find_post.return_value = "33"
+        self.threads.publish.return_value = "44"
+
+        published = deliver(self.journal, self.threads, lambda _used: result(story()), NOW, write=select_draft)
+
+        self.assertEqual(published["post_id"], "44")
+        paper = self.journal.read()[0][f"{DAY}:paper"]
+        self.assertEqual((paper["status"], paper["post_id"]), ("reply_pending", "33"))
+        self.threads.create_reply.assert_not_called()

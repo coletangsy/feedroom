@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Format the daily post as `YYYY-MM-DD | 每日 AI 摘要` with hyphen headlines, and the weekly post as `YYYY-Www | 一週回看`. Source URLs stay on the cards. The weekly card label is 「一週回看」.
+- Publish the afternoon paper as a title line and a Cantonese summary line. The arXiv URL is a reply under that post.
+
 ### Fixed
 
 - Keep source fetches on public HTTPS and the original host. A redirect to another host, a private address, or a non-HTTPS URL is refused.

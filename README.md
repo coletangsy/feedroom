@@ -7,21 +7,22 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 | 帖文 | 香港時間 | 讀者會看到甚麼 |
 | --- | --- | --- |
 | [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
-| [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文、一至兩句粵語摘要同原文連結 |
-| [每週 AI 摘要](#每週-ai-摘要) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡，附原文連結 |
+| [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文同兩行文字；原文連結在回覆 |
+| [一週回看](#一週回看) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡 |
 
 ### 每日 AI 摘要
 
-首行是香港日期，接着逐行列出短標題。每篇最多六則。證據不足或受 500 字元上限所限時，篇幅可以短於五則。圖卡依標題順序排列，附來源，並在有足夠原文資料時補上摘要。以下是 2026 年 11 月 29 日已發佈的帖文，附六張圖卡。
+首行是香港日期同欄名，空一行後逐行列出短標題。每篇最多六則。證據不足或受 500 字元上限所限時，篇幅可以短於五則。圖卡依標題順序排列，附來源，並在有足夠原文資料時補上摘要。以下是 2026 年 11 月 29 日已發佈的帖文，附六張圖卡。
 
 ```text
-2026-11-29
-• LM Warden 團隊審計32個開源應用 26個浪費LLM token
-• 美團等提出 AutoRL 多代理系統自動監督強化學習
-• 論文倡議代理式機械人並提出評估框架
-• 新報告為代理式電腦圖形學提出統一分類法
-• WorldCrafter 用隱式3D記憶生成一致影片世界模型
-• Dream-RSI 用歷史探索樹重播改進探索策略
+2026-11-29 | 每日 AI 摘要
+
+- LM Warden 團隊審計32個開源應用 26個浪費LLM token
+- 美團等提出 AutoRL 多代理系統自動監督強化學習
+- 論文倡議代理式機械人並提出評估框架
+- 新報告為代理式電腦圖形學提出統一分類法
+- WorldCrafter 用隱式3D記憶生成一致影片世界模型
+- Dream-RSI 用歷史探索樹重播改進探索策略
 ```
 
 [LM Warden 審計](https://lmwarden.com/leanprompt/audits/) · [AutoRL](https://arxiv.org/abs/2611.17790) · [Agentic Robotics](https://arxiv.org/abs/2611.18359) · [Agentic Computer Graphics](https://arxiv.org/abs/2611.01860) · [WorldCrafter](https://arxiv.org/abs/2609.24984) · [Dream-RSI](https://arxiv.org/abs/2609.14858)
@@ -32,31 +33,31 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 
 ### 今日讀一篇
 
-純文字帖文依次顯示香港日期、欄目名、論文標題、粵語摘要及 arXiv 連結。摘要從原文交代研究問題、方法或發現。以下為 2026 年 11 月 29 日生成的預覽。
+純文字帖文第一行是香港日期同欄名，接着一行論文標題、一行粵語摘要。摘要從原文交代研究問題、方法或發現。arXiv 連結不在正文，而在帖文下的回覆。以下為 2026 年 11 月 29 日生成的預覽。
 
 ```text
-2026-11-29
-今日讀一篇
+2026-11-29 | 今日讀一篇
+
 Benchmark Radar: A Living Database and Search Engine for AI Benchmarks and Evaluation
 針對研究者同開發者難以尋找相關評估、定位benchmark數據集同代碼，以及理解分數背後設定嘅問題，作者提出Benchmark Radar呢個持續更新嘅資料庫同搜尋引擎，結合每日發現同可搜尋目錄，並保留來源引用，方便查閱候選benchmark同評估證據。
+```
+
+回覆：
+
+```text
 https://arxiv.org/abs/2609.11115
 ```
 
-[Benchmark Radar 原文](https://arxiv.org/abs/2609.11115)
+### 一週回看
 
-### 每週 AI 摘要
-
-週報取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。帖文附涵蓋日期及各則原文連結。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年 11 月 16–22 日的預覽，包含三則消息、六張圖卡。
+一週回看取代 Sunday Notes，主要選取香港時間週一至週日截稿前已發佈的日更故事，最多可補選一則本週發佈的原文。第一行用截稿日的 ISO 週次。正文只列標題，原文連結在圖卡。第一張卡交代消息，有足夠原文資料時，第二張補充運作方式、評測條件或限制。以下為 2026 年第 47 週的預覽，包含三則消息、六張圖卡。
 
 ```text
-2026-11-22
-每週 AI 摘要｜11/16–11/22（香港時間）
-• AWS 推出分散式 KV 快取代理技能助減成本
-https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill
-• AWS 正式推出 Amazon Textract Insights
-https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents
-• Google 在 Gemini API 預覽推出 Tool Retrieval
-https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval
+2026-W47 | 一週回看
+
+- AWS 推出分散式 KV 快取代理技能助減成本
+- AWS 正式推出 Amazon Textract Insights
+- Google 在 Gemini API 預覽推出 Tool Retrieval
 ```
 
 [分散式 KV 快取原文](https://aws.amazon.com/blogs/machine-learning/cut-self-hosted-llm-cost-and-latency-with-the-distributed-kv-caching-agent-skill/) · [Textract Insights 原文](https://aws.amazon.com/blogs/machine-learning/announcing-amazon-textract-insights-verifiable-generative-ai-for-documents/) · [Tool Retrieval 原文](https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-tool-retrieval/)
@@ -113,7 +114,7 @@ docker run --rm --init --ipc=host --network none \
   feedroom-cards:preview preview --candidates /fixtures/cards.json --cards-dir /output/cards-docker
 ```
 
-### 每週 AI 摘要的預覽及發佈
+### 一週回看的預覽及發佈
 
 `weekly-preview` 以香港時間週一 00:00 至指定截稿時間試排選題。SQLite 紀錄中，實際在期內發佈的日更可以納入，原文早於本週亦可。週報最多三則，其中最多一則可從本週發佈的原文補選。只有日期的來源按香港日曆日比較。缺少 Threads 發佈時間的舊紀錄視為時間未確認。Hacker News 提交時間及 TLDR、DAIR.AI 的週刊日期均無法確認原文日期。
 
@@ -150,7 +151,7 @@ docker compose --profile cards run --rm feedroom-cards publish --with-cards
 
 ### Threads 帳戶與試帖
 
-在 Meta 建立 Threads App，用已加入的 tester 帳戶作首次驗證。將該帳戶的數字使用者 ID 填入 `THREADS_ACCOUNT_ID`，並將同一帳戶的長效 Threads User Access Token 填入 `THREADS_ACCESS_TOKEN`。Token 需具備 `threads_basic` 和 `threads_content_publish`。由操作者在到期前用 Meta 的 `refresh_access_token` 更新憑證。 [Meta 開始使用](https://developers.facebook.com/documentation/threads/get-started) · [發佈權限](https://developers.facebook.com/documentation/threads/posts#permissions)
+在 Meta 建立 Threads App，用已加入的 tester 帳戶作首次驗證。將該帳戶的數字使用者 ID 填入 `THREADS_ACCOUNT_ID`，並將同一帳戶的長效 Threads User Access Token 填入 `THREADS_ACCESS_TOKEN`。Token 需具備 `threads_basic`、`threads_content_publish` 和 `threads_manage_replies`。下午論文的原文連結以回覆送出，需要最後一項權限。由操作者在到期前用 Meta 的 `refresh_access_token` 更新憑證。 [Meta 開始使用](https://developers.facebook.com/documentation/threads/get-started) · [發佈權限](https://developers.facebook.com/documentation/threads/posts#permissions)
 
 確認編輯預覽和目標帳戶後，執行以下指令發佈試帖。成功時 CLI 會回傳 `published` 和 `post_id`。
 
