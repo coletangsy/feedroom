@@ -177,6 +177,7 @@ class DailyPaperTests(TestCase):
         payload = complete.call_args.args[1]
         self.assertNotIn("99", payload["abstract"])
         self.assertIn("figures", complete.call_args.args[2])
+        self.assertIn("99%", complete.call_args.args[2])
         self.assertEqual(draft.text.splitlines(), [f"{DAY} | 今日讀一篇", "", original["title"], SUMMARY])
         self.assertNotIn(original["url"], draft.text)
         self.assertLessEqual(thread_length(draft.text), 500)

@@ -106,8 +106,12 @@ def validate_summary(value: str | None, source: dict, headline: str) -> str | No
             or endings[-1].end() != len(summary) or not CANTONESE.search(summary)
             or UNSAFE_TEXT.search(summary) or SIMPLIFIED.intersection(summary)):
         raise EditorialError(f"Use one or two single-line Traditional Chinese summary sentences up to {MAX_CARD_SUMMARY} characters, or null.")
-    if not numbers(summary) <= evidence_numbers([source]):
-        raise _UnsupportedSummaryFigures("Use only figures supported by the primary source for the card summary.")
+    unsupported = numbers(summary) - evidence_numbers([source])
+    if unsupported:
+        raise _UnsupportedSummaryFigures(
+            f"These figures are unsupported by the primary source: {', '.join(sorted(unsupported))}. "
+            "Omit them or use the source's original values and units."
+        )
     if summary.rstrip("。！？.!?") == headline.rstrip("。！？.!?"):
         raise EditorialError("Use the card summary to add a detail, or return null.")
     return summary
