@@ -142,7 +142,7 @@ def validate(
         if not CANTONESE.search(headline) or UNSAFE_TEXT.search(headline) or SIMPLIFIED.intersection(headline):
             raise EditorialError("Use single-line Traditional Chinese headlines without links, bullets, markup or mentions.")
         if len(headline) > MAX_EDITORIAL_HEADLINE:
-            raise EditorialError(f"Keep the opening main clause in each headline and use at most {MAX_EDITORIAL_HEADLINE} characters.")
+            raise EditorialError(f"Choose a supported point that fits in {MAX_EDITORIAL_HEADLINE} characters with its necessary qualifiers.")
         if not numbers(headline) <= evidence_numbers(evidence[event]):
             raise EditorialError("Copy figures exactly from the selected event or omit them.")
         summary = None
