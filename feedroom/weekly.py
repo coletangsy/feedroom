@@ -1,19 +1,16 @@
 """Build a Hong Kong weekly shortlist from daily publication history and sources."""
 
 from collections.abc import Collection
-from contextlib import closing
 from datetime import datetime, timedelta
-import json
-from pathlib import Path
-import sqlite3
 from urllib.parse import urlsplit
 
 from .briefing import HKT
 from .collector import (
-    DAILY_PAPERS, DAIR_AI_PAPERS, TLDR_AI_FEED, canonical_url, in_weekly_window, is_article_url, item_id,
+    COVERAGE_SOURCES, DAILY_PAPERS, canonical_url, in_weekly_window, is_article_url, item_id,
     matches_daily, title_id,
 )
 from .evidence import ARTICLE_HOSTS, group_stories
+from .journal import read_posts as daily_posts
 from .threads import parse_publication_time
 
 MAX_WEEKLY_EVENTS = 12
@@ -39,22 +36,12 @@ def weekly_publish_window(value: str | None, now: datetime) -> tuple[datetime, d
     return start, cutoff
 
 
-def daily_posts(path: Path, account: str) -> dict:
-    if not path.is_file():
-        raise ValueError(f"Daily SQLite journal does not exist: {path}")
-    with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
-        row = db.execute("SELECT body FROM journals WHERE account = ?", (account,)).fetchone()
-    posts = json.loads(row[0]) if row else {}
-    if not isinstance(posts, dict):
-        raise ValueError("Expected daily posts by Hong Kong date in the SQLite journal.")
-    return posts
-
-
 def has_original_source(item: dict) -> bool:
     # Issue, coverage and submission dates do not establish the article's date.
-    if item["source"] in {DAIR_AI_PAPERS.name, TLDR_AI_FEED.name, "Hacker News"}:
-        return False
-    return item["section"] == "latest" or (item["source"] == DAILY_PAPERS and item.get("upvotes", 0) >= 100)
+    source = item["source"]
+    return source not in COVERAGE_SOURCES and (
+        item["section"] == "latest" or (source == DAILY_PAPERS and item.get("upvotes", 0) >= 100)
+    )
 
 
 def daily_story_references(posts: dict, start: datetime, cutoff: datetime) -> tuple[set[str], set[str]]:
@@ -82,23 +69,19 @@ def daily_story_references(posts: dict, start: datetime, cutoff: datetime) -> tu
 
 def weekly_groups(
     candidates: list[dict], posts: dict, start: datetime, cutoff: datetime,
-    *, listed_daily_links: Collection[str] | None = None,
+    *, listed_daily_links: Collection[str] | None = None, references: tuple[set[str], set[str]] | None = None,
 ) -> list[tuple[list[dict], bool]]:
-    keys, links = daily_story_references(posts, start, cutoff)
+    keys, links = references if references is not None else daily_story_references(posts, start, cutoff)
 
     def from_daily(item: dict) -> bool:
         return matches_daily(item, keys)
 
-    eligible = [
-        item for item in candidates
-        if has_original_source(item) and in_weekly_window(item, start, cutoff, keys)
-    ]
+    eligible = [item for item in candidates if has_original_source(item) and in_weekly_window(item, start, cutoff, keys)]
     eligible.sort(key=lambda item: (-item["score"], not from_daily(item)))
     daily, repeats = [], []
     supplements_by_source = {}
     for group in group_stories(eligible):
-        covered = any(from_daily(item) for item in group)
-        if covered:
+        if any(map(from_daily, group)):
             group.sort(key=lambda item: not from_daily(item))
             daily.append((group, True))
         elif group[0]["source"] in supplements_by_source:

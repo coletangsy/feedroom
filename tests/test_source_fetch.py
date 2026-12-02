@@ -19,6 +19,14 @@ def _address(ip: str):
     return [(family, socket.SOCK_STREAM, 6, "", (ip, 443))]
 
 
+def assert_refused(test, callback, *forbidden):
+    with test.assertRaises(OSError) as raised:
+        callback()
+    test.assertEqual(str(raised.exception), "Source URL must stay on public HTTPS.")
+    for value in forbidden:
+        test.assertNotIn(value, str(raised.exception))
+
+
 class SourceUrlTests(unittest.TestCase):
     def test_https_url_shape_is_checked_without_resolving(self):
         with patch("feedroom.http.socket.getaddrinfo") as resolve:
@@ -34,32 +42,24 @@ class SourceUrlTests(unittest.TestCase):
             "file:///etc/passwd",
         ):
             with self.subTest(url=url):
-                with self.assertRaises(OSError) as raised:
-                    require_https_url(url)
-                self.assertEqual(str(raised.exception), "Source URL must stay on public HTTPS.")
-                self.assertNotIn("secret", str(raised.exception))
+                assert_refused(self, lambda: require_https_url(url), "secret")
 
     def test_private_and_mixed_addresses_are_refused(self):
         for ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "::1", "fe80::1"):
             with self.subTest(ip=ip):
                 with patch("feedroom.http.socket.getaddrinfo") as resolve:
-                    with self.assertRaises(OSError) as raised:
-                        public_connect_addresses(ip)
+                    assert_refused(self, lambda: public_connect_addresses(ip), ip)
                 resolve.assert_not_called()
-                self.assertNotIn(ip, str(raised.exception))
 
         with patch("feedroom.http.socket.getaddrinfo", return_value=_address("1.1.1.1") + _address("10.0.0.1")):
-            with self.assertRaises(OSError):
-                public_connect_addresses("blog.google")
+            assert_refused(self, lambda: public_connect_addresses("blog.google"))
 
     def test_resolution_failure_does_not_echo_the_host(self):
         def fail(*_args, **_kwargs):
             raise socket.gaierror("nodename nor servname: metadata.internal")
 
         with patch("feedroom.http.socket.getaddrinfo", side_effect=fail):
-            with self.assertRaises(OSError) as raised:
-                public_connect_addresses("metadata.internal")
-        self.assertNotIn("metadata.internal", str(raised.exception))
+            assert_refused(self, lambda: public_connect_addresses("metadata.internal"), "metadata.internal")
 
     def test_public_resolution_keeps_every_global_address_in_order(self):
         infos = _address("2001:4860:4860::8888") + _address("1.1.1.1")
@@ -98,17 +98,12 @@ class RedirectTests(unittest.TestCase):
             "https://evil.example/rss/",
         ):
             with self.subTest(location=location):
-                with self.assertRaises(OSError) as raised:
-                    self.redirect(url, location)
-                message = str(raised.exception)
-                self.assertNotIn("169.254.169.254", message)
-                self.assertNotIn("secret", message)
-                self.assertNotIn("evil.example", message)
+                assert_refused(self, lambda: self.redirect(url, location),
+                               "169.254.169.254", "secret", "evil.example")
 
     def test_same_host_name_that_resolves_privately_is_refused(self):
         with patch("feedroom.http.socket.getaddrinfo", return_value=_address("10.1.2.3")):
-            with self.assertRaises(OSError):
-                self.redirect("https://blog.google/technology/ai/rss/", "https://blog.google/secret")
+            assert_refused(self, lambda: self.redirect("https://blog.google/technology/ai/rss/", "https://blog.google/secret"))
 
 
 class FetchOpenerTests(unittest.TestCase):
@@ -119,37 +114,23 @@ class FetchOpenerTests(unittest.TestCase):
         connect.assert_not_called()
         self.assertNotIn("127.0.0.1", str(raised.exception))
 
-    def test_fetch_installs_same_host_redirects_for_public_https(self):
-        with patch("feedroom.collector.urllib.request.build_opener") as build:
-            build.return_value.open.return_value.__enter__.return_value.read.return_value = b"<rss/>"
-            self.assertEqual(fetch("https://blog.google/technology/ai/rss/"), b"<rss/>")
-        redirect, https = build.call_args.args
-        self.assertIsInstance(redirect, SameHostRedirect)
-        self.assertIsInstance(https, PublicHTTPSHandler)
+    def test_fetch_uses_the_selected_redirect_policy_and_https_handler(self):
+        cases = (
+            ("https://blog.google/technology/ai/rss/", True, b"<rss/>", SameHostRedirect),
+            ("https://huggingface.co/api/daily_papers?week=2026-W48&limit=1", False, b"{}", NoRedirect),
+        )
+        for url, follow_redirects, body, redirect_type in cases:
+            with self.subTest(url=url), patch("feedroom.collector.urllib.request.build_opener") as build:
+                build.return_value.open.return_value.__enter__.return_value.read.return_value = body
+                self.assertEqual(fetch(url, follow_redirects=follow_redirects), body)
+                redirect, https = build.call_args.args
+                self.assertIsInstance(redirect, redirect_type)
+                self.assertIsInstance(https, PublicHTTPSHandler)
 
-    def test_disabled_redirects_keep_the_refusal_handler(self):
-        with patch("feedroom.collector.urllib.request.build_opener") as build:
-            build.return_value.open.return_value.__enter__.return_value.read.return_value = b"{}"
-            fetch("https://huggingface.co/api/daily_papers?week=2026-W48&limit=1", follow_redirects=False)
-        self.assertIsInstance(build.call_args.args[0], NoRedirect)
-
-    def test_connection_pins_the_resolved_address_and_keeps_the_tls_name(self):
+    def test_direct_connect_retries_public_addresses_and_wraps_successful_socket(self):
         connection = PublicHTTPSConnection("blog.google", 443, timeout=5)
         sock = Mock()
         wrapped = Mock()
-        with (
-            patch("feedroom.http.socket.getaddrinfo", return_value=_address("1.1.1.1")),
-            patch.object(connection, "_create_connection", return_value=sock) as create,
-            patch.object(connection._context, "wrap_socket", return_value=wrapped) as wrap,
-        ):
-            connection.connect()
-        self.assertEqual(create.call_args.args[0][0], "1.1.1.1")
-        self.assertEqual(wrap.call_args.kwargs["server_hostname"], "blog.google")
-        self.assertIs(connection.sock, wrapped)
-
-    def test_direct_connect_tries_later_public_addresses(self):
-        connection = PublicHTTPSConnection("blog.google", 443, timeout=5)
-        sock = Mock()
         attempted = []
 
         def create(address, timeout, source_address):
@@ -161,12 +142,15 @@ class FetchOpenerTests(unittest.TestCase):
         infos = _address("2001:4860:4860::8888") + _address("1.1.1.1")
         with (
             patch("feedroom.http.socket.getaddrinfo", return_value=infos),
-            patch.object(connection, "_create_connection", side_effect=create),
-            patch.object(connection._context, "wrap_socket", return_value=Mock()) as wrap,
+            patch.object(connection, "_create_connection", side_effect=create) as connect,
+            patch.object(connection._context, "wrap_socket", return_value=wrapped) as wrap,
         ):
             connection.connect()
         self.assertEqual(attempted, ["2001:4860:4860::8888", "1.1.1.1"])
+        self.assertEqual(connect.call_args_list[-1].args, (("1.1.1.1", 443), 5, None))
+        self.assertIs(wrap.call_args.args[0], sock)
         self.assertEqual(wrap.call_args.kwargs["server_hostname"], "blog.google")
+        self.assertIs(connection.sock, wrapped)
 
     def test_proxy_tunnel_uses_vetted_addresses_and_keeps_the_tls_name(self):
         connection = PublicHTTPSConnection("proxy.internal", 443, timeout=5)

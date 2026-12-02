@@ -30,6 +30,19 @@ class _UnsupportedSummaryFigures(EditorialError):
     pass
 
 
+def retry_validation(request, validate_reply, *, attempts: int, failure: str | None = None):
+    feedback = None
+    for index in range(attempts):
+        reply = request(feedback)
+        try:
+            return validate_reply(reply, index == attempts - 1)
+        except EditorialError as error:
+            feedback = str(error)
+    if failure is not None:
+        raise EditorialError(f"{failure} {feedback}")
+    return None
+
+
 def complete_json(
     prompt: str,
     payload: dict,
@@ -71,20 +84,35 @@ def complete_json(
         raise EditorialError(response_error) from None
 
 
+def read_prompt(name: str) -> str:
+    return files("feedroom").joinpath(f"prompts/{name}.v1.md").read_text(encoding="utf-8")
+
+
+def object_schema(**fields: dict) -> dict:
+    return {"type": "object", "additionalProperties": False, "required": list(fields), "properties": fields}
+
+
+def headline_items_schema(max_items: int, **card_fields: dict) -> dict:
+    item = object_schema(event_id={"type": "string"}, headline={"type": "string"}, **card_fields)
+    return object_schema(items={"type": "array", "items": item, "maxItems": max_items})
+
+
+def validate_items(reply: dict, max_items: int, *, invalid_label: str = "items", limit_label: str = "events") -> list:
+    if not isinstance(reply, dict) or set(reply) != {"items"} or not isinstance(reply["items"], list):
+        raise EditorialError(f"Return a list of {invalid_label} in the requested JSON format.")
+    items = reply["items"]
+    if len(items) > max_items:
+        raise EditorialError(f"Select at most {max_items} {limit_label}.")
+    return items
+
+
 def complete(payload: dict, feedback: str | None, *, include_cards: bool = False) -> dict:
-    prompt = files("feedroom").joinpath("prompts/threads.v1.md").read_text(encoding="utf-8")
-    item_schema = {
-        "type": "object", "additionalProperties": False, "required": ["event_id", "headline"],
-        "properties": {"event_id": {"type": "string"}, "headline": {"type": "string"}},
-    }
+    prompt = read_prompt("threads")
+    card_fields = {}
     if include_cards:
-        prompt += "\n\n" + files("feedroom").joinpath("prompts/cards.v1.md").read_text(encoding="utf-8")
-        item_schema["required"].append("summary")
-        item_schema["properties"]["summary"] = {"type": ["string", "null"]}
-    schema = {
-        "type": "object", "additionalProperties": False, "required": ["items"],
-        "properties": {"items": {"type": "array", "items": item_schema, "maxItems": MAX_HEADLINES}},
-    }
+        prompt += "\n\n" + read_prompt("cards")
+        card_fields["summary"] = {"type": ["string", "null"]}
+    schema = headline_items_schema(MAX_HEADLINES, **card_fields)
     return complete_json(prompt, payload, feedback, schema_name="threads_post", schema=schema)
 
 
@@ -97,14 +125,30 @@ def evidence_numbers(sources: list[dict]) -> set[str]:
     return numbers(json.dumps(claims, ensure_ascii=False))
 
 
+def is_traditional_chinese(text: str) -> bool:
+    return bool(CANTONESE.search(text)) and SIMPLIFIED.isdisjoint(text)
+
+
+def has_complete_sentences(text: str, maximum: int) -> bool:
+    endings = list(SENTENCE_END.finditer(text))
+    return 1 <= len(endings) <= maximum and endings[-1].end() == len(text)
+
+
+def validate_headline(headline: str, supported_numbers: set[str], *, feedback: str | None = None) -> None:
+    if not is_traditional_chinese(headline) or UNSAFE_TEXT.search(headline):
+        raise EditorialError(feedback or "Use single-line Traditional Chinese headlines without links, bullets, markup or mentions.")
+    if len(headline) > MAX_EDITORIAL_HEADLINE:
+        raise EditorialError(feedback or f"Choose a supported point that fits in {MAX_EDITORIAL_HEADLINE} characters with its necessary qualifiers.")
+    if not numbers(headline) <= supported_numbers:
+        raise EditorialError(feedback or "Copy figures exactly from the selected event or omit them.")
+
+
 def validate_summary(value: str | None, source: dict, headline: str) -> str | None:
     if value is None:
         return None
     summary = value.strip() if isinstance(value, str) else ""
-    endings = list(SENTENCE_END.finditer(summary))
-    if (len(summary) > MAX_CARD_SUMMARY or not 1 <= len(endings) <= 2
-            or endings[-1].end() != len(summary) or not CANTONESE.search(summary)
-            or UNSAFE_TEXT.search(summary) or SIMPLIFIED.intersection(summary)):
+    if (len(summary) > MAX_CARD_SUMMARY or not has_complete_sentences(summary, 2)
+            or not is_traditional_chinese(summary) or UNSAFE_TEXT.search(summary)):
         raise EditorialError(f"Use one or two single-line Traditional Chinese summary sentences up to {MAX_CARD_SUMMARY} characters, or null.")
     unsupported = numbers(summary) - evidence_numbers([source])
     if unsupported:
@@ -121,11 +165,7 @@ def validate(
     reply: dict, groups: dict, evidence: dict, day: str, *, include_cards: bool = False,
     omit_unsupported_summaries: bool = False,
 ) -> Draft | None:
-    if not isinstance(reply, dict) or set(reply) != {"items"} or not isinstance(reply["items"], list):
-        raise EditorialError("Return a list of items in the requested JSON format.")
-    items = reply["items"]
-    if len(items) > MAX_HEADLINES:
-        raise EditorialError(f"Select at most {MAX_HEADLINES} events.")
+    items = validate_items(reply, MAX_HEADLINES)
     if not items:
         return None
 
@@ -143,12 +183,7 @@ def validate(
         if selected_keys & keys:
             raise EditorialError("Select each event only once.")
         headline = item["headline"].strip()
-        if not CANTONESE.search(headline) or UNSAFE_TEXT.search(headline) or SIMPLIFIED.intersection(headline):
-            raise EditorialError("Use single-line Traditional Chinese headlines without links, bullets, markup or mentions.")
-        if len(headline) > MAX_EDITORIAL_HEADLINE:
-            raise EditorialError(f"Choose a supported point that fits in {MAX_EDITORIAL_HEADLINE} characters with its necessary qualifiers.")
-        if not numbers(headline) <= evidence_numbers(evidence[event]):
-            raise EditorialError("Copy figures exactly from the selected event or omit them.")
+        validate_headline(headline, evidence_numbers(evidence[event]))
         summary = None
         if include_cards:
             try:
@@ -179,8 +214,6 @@ def write_draft(
             if item["section"] == "latest" or item["source"] == DAIR_AI_PAPERS.name
             or (item["source"] == DAILY_PAPERS and item.get("upvotes", 0) >= 100)
         ]
-        if not group:
-            continue
         extracts = [source_evidence(item, reader) for item in group[:3]]
         usable = [(item, source) for item, source in zip(group, extracts) if source["snippet"] or source["article_excerpt"]]
         if not usable:
@@ -199,12 +232,12 @@ def write_draft(
         {"event_id": event, "lane": groups[event][0]["section"], "sources": sources}
         for event, sources in evidence.items()
     ]}
-    feedback = None
-    for retries_left in (2, 1, 0):
-        reply = complete(payload, feedback, include_cards=include_cards)
-        try:
-            return validate(reply, groups, evidence, day, include_cards=include_cards,
-                            omit_unsupported_summaries=retries_left == 0)
-        except EditorialError as error:
-            feedback = str(error)
-    raise EditorialError(f"Draft failed validation. {feedback}")
+    return retry_validation(
+        lambda feedback: complete(payload, feedback, include_cards=include_cards),
+        lambda reply, final: validate(
+            reply, groups, evidence, day, include_cards=include_cards,
+            omit_unsupported_summaries=final,
+        ),
+        attempts=3,
+        failure="Draft failed validation.",
+    )

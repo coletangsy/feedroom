@@ -1,11 +1,13 @@
 import io
 import json
+from functools import partial
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.robotparser import RobotFileParser
 
 from feedroom.collector import candidate, title_id
 from feedroom.evidence import ArticleReader, story_keys
+from feedroom.weekly_writer import _complete_weekly
 from feedroom.writer import EditorialError, complete, write_draft
 
 
@@ -194,6 +196,12 @@ class WriterTests(TestCase):
         self.assertEqual(model.call_count, 2)
         self.assertTrue(model.call_args.args[1])
 
+    def test_model_request_failure_is_reported_after_one_attempt(self):
+        with patch("feedroom.writer.complete", side_effect=EditorialError("Model unavailable")) as model:
+            with self.assertRaisesRegex(EditorialError, "^Model unavailable$"):
+                write_draft(collected(ARTICLE), set())
+        model.assert_called_once()
+
     def test_accepts_an_empty_selection_for_a_short_day(self):
         with patch("feedroom.writer.complete", return_value={"items": []}) as model:
             self.assertIsNone(write_draft(collected(ARTICLE), set()))
@@ -233,21 +241,37 @@ class WriterTests(TestCase):
         self.assertEqual(draft["source_url"], ARTICLE["url"])
         self.assertEqual(draft["source_urls"], [ARTICLE["url"]])
 
-    def test_openrouter_request_uses_packaged_prompt_and_strict_schema(self):
-        response = json.dumps({"choices": [{"message": {"content": json.dumps(DRAFT)}}]}).encode()
-        with (patch.dict("os.environ", {"OPENROUTER_API_KEY": "fixture", "OPENROUTER_MODEL": "fixture/model"}),
-              patch("feedroom.writer.build_opener") as opener):
-            opener.return_value.open.return_value = io.BytesIO(response)
-            self.assertEqual(complete({"events": []}, None), DRAFT)
-        request = opener.return_value.open.call_args.args[0]
-        self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
-        body = json.loads(request.data)
-        self.assertNotIn("max_tokens", body)
-        self.assertNotIn("max_completion_tokens", body)
-        schema = body["response_format"]["json_schema"]
-        self.assertTrue(schema["strict"])
-        self.assertEqual(set(schema["schema"]["required"]), {"items"})
-        items = schema["schema"]["properties"]["items"]
-        self.assertEqual(items["maxItems"], 6)
-        self.assertEqual(set(items["items"]["required"]), {"event_id", "headline"})
-        self.assertIn("香港粵語", body["messages"][0]["content"])
+    def test_openrouter_request_uses_each_editions_packaged_prompt_and_strict_schema(self):
+        headline = {"event_id": "string", "headline": "string"}
+        optional = ["string", "null"]
+        cards = partial(complete, include_cards=True)
+        cases = [
+            (complete, "threads_post", 6, headline, ["香港粵語"], DRAFT),
+            (cards, "threads_post", 6, {**headline, "summary": optional}, ["圖卡模式"],
+             {"items": [{**DRAFT["items"][0], "summary": None}]}),
+            (_complete_weekly, "weekly_threads_post", 3, {**headline, "summary": "string", "detail": optional},
+             ["每週", "一週回看", "帖文回覆"], {"items": []}),
+        ]
+        for writer, name, limit, fields, phrases, reply in cases:
+            with (self.subTest(schema=name, fields=list(fields)),
+                  patch.dict("os.environ", {"OPENROUTER_API_KEY": "fixture", "OPENROUTER_MODEL": "fixture/model"}),
+                  patch("feedroom.writer.build_opener") as opener):
+                response = {"choices": [{"message": {"content": json.dumps(reply)}}]}
+                opener.return_value.open.return_value = io.BytesIO(json.dumps(response).encode())
+                self.assertEqual(writer({"events": []}, None), reply)
+                request = opener.return_value.open.call_args.args[0]
+                self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
+                body = json.loads(request.data)
+                self.assertTrue({"max_tokens", "max_completion_tokens"}.isdisjoint(body))
+                schema = body["response_format"]["json_schema"]
+                self.assertTrue(schema["strict"])
+                self.assertEqual(schema["name"], name)
+                self.assertEqual(schema["schema"]["required"], ["items"])
+                items = schema["schema"]["properties"]["items"]
+                self.assertEqual(items["maxItems"], limit)
+                self.assertEqual(items["items"]["required"], list(fields))
+                self.assertEqual({k: v["type"] for k, v in items["items"]["properties"].items()}, fields)
+                prompt = body["messages"][0]["content"]
+                for phrase in phrases:
+                    self.assertIn(phrase, prompt)
+                self.assertNotIn("source_link_chars", prompt)

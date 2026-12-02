@@ -43,23 +43,13 @@ def public_connect_addresses(host: str) -> tuple[str, ...]:
     if not host:
         raise OSError(_REFUSED)
     try:
-        literal = ipaddress.ip_address(host)
+        addresses = [ipaddress.ip_address(host)]
     except ValueError:
-        literal = None
-    if literal is not None:
-        addresses = [literal]
-    else:
         try:
             infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-        except OSError:
+            addresses = [ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos]
+        except (OSError, ValueError):
             raise OSError(_REFUSED) from None
-        addresses = []
-        for info in infos:
-            raw = info[4][0].split("%", 1)[0]
-            try:
-                addresses.append(ipaddress.ip_address(raw))
-            except ValueError:
-                raise OSError(_REFUSED) from None
     if not addresses or any(not address.is_global for address in addresses):
         raise OSError(_REFUSED)
     return tuple(str(address) for address in addresses)
@@ -75,7 +65,7 @@ class SameHostRedirect(HTTPRedirectHandler):
             origin = _https_parts(req.full_url)
         except ValueError:
             raise OSError(_REFUSED) from None
-        if target.hostname != origin.hostname or (target.port or 443) != (origin.port or 443):
+        if target.hostname != origin.hostname:
             raise OSError(_REFUSED)
         public_connect_addresses(target.hostname)
         return super().redirect_request(req, fp, code, msg, headers, absolute)
@@ -88,52 +78,35 @@ class PublicHTTPSConnection(client.HTTPSConnection):
         hostname = self._tunnel_host or self.host
         tunneled = self._tunnel_host is not None
         addresses = public_connect_addresses(hostname)
+        if not tunneled:
+            sys.audit("http.client.connect", self, self.host, self.port)
         try:
-            if tunneled:
-                self._open_tunnel(addresses)
+            for address in addresses:
+                try:
+                    if tunneled:
+                        # The proxy must connect to the vetted address, without resolving the name again.
+                        self._tunnel_host = address
+                        client.HTTPConnection.connect(self)
+                    else:
+                        self.sock = self._create_connection((address, self.port), self.timeout, self.source_address)
+                    break
+                except OSError as error:
+                    last_error = error
+                    sock, self.sock = self.sock, None
+                    if sock is not None:
+                        sock.close()
             else:
-                self._open_direct(addresses)
+                raise last_error
         finally:
             if tunneled:
                 self._tunnel_host = hostname
+        if not tunneled:
+            try:
+                self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError as error:
+                if error.errno != errno.ENOPROTOOPT:
+                    raise
         self.sock = self._context.wrap_socket(self.sock, server_hostname=hostname)
-
-    def _open_direct(self, addresses: tuple[str, ...]) -> None:
-        sys.audit("http.client.connect", self, self.host, self.port)
-        last_error = None
-        for address in addresses:
-            try:
-                self.sock = self._create_connection((address, self.port), self.timeout, self.source_address)
-                break
-            except OSError as error:
-                last_error = error
-                self._close_socket()
-        else:
-            raise last_error
-        try:
-            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        except OSError as error:
-            if error.errno != errno.ENOPROTOOPT:
-                raise
-
-    def _open_tunnel(self, addresses: tuple[str, ...]) -> None:
-        """Ask the proxy to connect to a vetted address, not to resolve the name again."""
-
-        last_error = None
-        for address in addresses:
-            self._tunnel_host = address
-            try:
-                client.HTTPConnection.connect(self)
-                return
-            except OSError as error:
-                last_error = error
-                self._close_socket()
-        raise last_error
-
-    def _close_socket(self) -> None:
-        sock, self.sock = self.sock, None
-        if sock is not None:
-            sock.close()
 
 
 class PublicHTTPSHandler(HTTPSHandler):

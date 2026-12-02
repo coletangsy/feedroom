@@ -2,24 +2,24 @@
 <html lang="zh-HK">
   <head>
     <meta charset="utf-8">
-    <style>$styles</style>
+    <link rel="stylesheet" href="cards.css">
   </head>
   <body>
-    <article class="card" data-edition="$edition">
+    <article class="card" data-edition="daily">
       <header class="brand">
         <div class="brand-identity">
           <div class="brand-labels">
             <span class="brand-name">untitledagent</span>
-            <span class="edition-label">$edition_label</span>
+            <span class="edition-label">每日 AI 摘要</span>
           </div>
-          <div class="metadata">$metadata</div>
+          <div class="metadata"><span class="dated"><time class="metadata-date"></time><span class="separator">·</span></span><span class="metadata-source"><span class="metadata-label">來源</span> <strong></strong></span></div>
         </div>
-        <img class="brand-mark" src="$logo_data_uri" alt="">
+        <img class="brand-mark" src="brand.webp" alt="">
       </header>
 
       <main class="story">
-        <h1 class="headline">$headline</h1>
-        $summary_markup
+        <h1 class="headline"></h1>
+        <p class="summary"></p>
       </main>
     </article>
   </body>
