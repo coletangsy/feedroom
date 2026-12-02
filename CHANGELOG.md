@@ -6,6 +6,7 @@
 
 ### Changed
 
+- Ignore the local Archify workspace, generated pipeline report and its JSON receipts in Git.
 - Daily headlines focus on a concrete fact and its scope. Cards trim repeated wording while preserving new details. Afternoon paper summaries identify who did what and give the conditions and comparator for reported results.
 - Share candidate collection, editorial checks and confirmed Threads post recording across the existing digest workflows.
 - Load the card template once per batch and package its 135 × 135 logo as a 4,992-byte WebP. The original artwork is in `v00005:feedroom/card_assets/untitledagent-ivory-1200.png`.
