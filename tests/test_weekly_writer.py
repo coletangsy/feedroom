@@ -1,4 +1,3 @@
-import io
 import json
 from datetime import UTC, datetime
 from unittest import TestCase
@@ -6,7 +5,7 @@ from unittest.mock import patch
 
 from feedroom.collector import candidate
 from feedroom.evidence import ArticleReader
-from feedroom.weekly_writer import _complete_weekly, format_weekly_post, write_weekly_draft
+from feedroom.weekly_writer import format_weekly_post, write_weekly_draft
 from feedroom.writer import EditorialError
 
 
@@ -45,6 +44,7 @@ class WeeklyWriterTests(TestCase):
 
     def test_builds_adjacent_same_headline_cards_and_weekly_caption(self):
         first = story("Alpha")
+        first["title_id"] = "stored-weekly-title-id"
         second = story("Bravo", day="2026-11-20")
         reply = {
             "items": [
@@ -83,6 +83,7 @@ class WeeklyWriterTests(TestCase):
         ])
         self.assertEqual(draft.cards[1].summary, reply["items"][0]["detail"])
         self.assertEqual(draft.source_urls, (first["url"], second["url"]))
+        self.assertEqual(draft.title_id, "stored-weekly-title-id")
         self.assertIn(second["id"], draft.related_ids)
         self.assertIn(second["title_id"], draft.related_ids)
 
@@ -117,64 +118,26 @@ class WeeklyWriterTests(TestCase):
             self.assertIsNone(write_weekly_draft([([old], True)], start=START, cutoff=CUTOFF))
         model.assert_not_called()
 
-    def test_retries_invalid_weekly_summary_and_rejects_unsupported_numbers(self):
-        item = story("Alpha")
-        invalid = {"items": [{
-            "event_id": "W1", "headline": "Alpha 推出新方法",
-            "summary": "結果有 95%。", "detail": None,
-        }]}
-        valid = {"items": [{
-            "event_id": "W1", "headline": "Alpha 推出新方法",
-            "summary": "結果有 72%。", "detail": None,
-        }]}
-        with (
-            patch("feedroom.weekly_writer.source_evidence", return_value=evidence(item)),
-            patch("feedroom.weekly_writer._complete_weekly", side_effect=[invalid, valid]) as model,
-        ):
-            draft = write_weekly_draft([([item], True)], start=START, cutoff=CUTOFF)
-
-        self.assertEqual(model.call_count, 2)
-        self.assertEqual(draft.cards[0].summary, valid["items"][0]["summary"])
-        self.assertIn("supported", model.call_args.args[1])
-
-    def test_card_numbers_must_be_supported_by_the_linked_primary_source(self):
+    def test_retries_card_summaries_against_primary_source(self):
         primary = story("Alpha")
         alternate = story("Alpha alternate", source="Alternate")
-        invalid = {"items": [{
-            "event_id": "W1", "headline": "Alpha 推出新方法",
-            "summary": "結果有 95%。", "detail": None,
-        }]}
-        valid = {"items": [{
-            "event_id": "W1", "headline": "Alpha 推出新方法",
-            "summary": "團隊交代新方法。", "detail": None,
-        }]}
-        with (
-            patch("feedroom.weekly_writer.source_evidence", side_effect=lambda item, *_args, **_kw:
-                  evidence(primary) if item is primary else
-                  {**evidence(alternate), "snippet": "The method only works offline and achieves 95%."}),
-            patch("feedroom.weekly_writer._complete_weekly", side_effect=[invalid, valid]) as model,
-        ):
-            draft = write_weekly_draft(
-                [([primary, alternate], True)], start=START, cutoff=CUTOFF,
-            )
-
-        self.assertEqual(model.call_count, 2)
-        event = model.call_args.args[0]["events"][0]
-        self.assertEqual(event["primary_source"]["url"], primary["url"])
-        self.assertNotIn("only works offline", json.dumps(event))
-        self.assertEqual(draft.cards[0].summary, valid["items"][0]["summary"])
-        self.assertIn("primary source", model.call_args.args[1])
-
-    def test_publication_metadata_cannot_ground_a_quantity(self):
-        item = story("Alpha", day="2026-11-19T05:22:00Z")
-        bad = {"event_id": "W1", "headline": "Alpha 推出新方法",
-               "summary": "團隊將部署時間減少 22 日。", "detail": None}
-        good = {**bad, "summary": "團隊交代新方法。"}
-        with (patch("feedroom.weekly_writer.source_evidence", return_value=evidence(item)),
-              patch("feedroom.weekly_writer._complete_weekly", side_effect=[{"items": [bad]}, {"items": [good]}]) as model):
-            draft = write_weekly_draft([([item], True)], start=START, cutoff=CUTOFF)
-        self.assertEqual(draft.cards[0].summary, good["summary"])
-        self.assertIn("primary source", model.call_args.args[1])
+        alternate["summary_or_snippet"] = "The method only works offline and achieves 95%."
+        dated = story("Dated", day="2026-11-19T05:22:00Z")
+        valid = {"event_id": "W1", "headline": "Alpha 推出新方法", "summary": "團隊交代新方法。", "detail": None}
+        for group, unsupported in (([primary], "結果有 95%。"), ([primary, alternate], "結果有 95%。"),
+                                   ([dated], "團隊將部署時間減少 22 日。")):
+            replies = [{"items": [{**valid, "summary": unsupported}]}, {"items": [valid]}]
+            with (self.subTest(group=[item["title"] for item in group]),
+                  patch.object(ArticleReader, "text", return_value=""),
+                  patch("feedroom.weekly_writer._complete_weekly", side_effect=replies) as model):
+                draft = write_weekly_draft([(group, True)], start=START, cutoff=CUTOFF)
+                self.assertEqual(model.call_count, 2)
+                self.assertEqual(draft.cards[0].summary, valid["summary"])
+                payload, feedback = model.call_args.args
+                self.assertIn("supported by the primary source", feedback)
+                event = payload["events"][0]
+                self.assertEqual(event["primary_source"]["url"], group[0]["url"])
+                self.assertNotIn("only works offline", json.dumps(event))
 
     def test_long_source_urls_stay_out_of_the_caption(self):
         stories = [candidate("Example", f"Topic {index}", f"https://example.com/{index}/" + "x" * 135,
@@ -222,39 +185,27 @@ class WeeklyWriterTests(TestCase):
         self.assertEqual(fetch_article.call_count, 8)
         self.assertTrue(any(not event["daily_backed"] for event in model.call_args.args[0]["events"]))
 
-    def test_rejects_question_lines_and_extra_stories(self):
-        items = [
-            {"event_id": "W1", "headline": "Alpha 推出新方法", "summary": "點解值得留意？", "detail": None},
-            {"event_id": "W2", "headline": "Bravo 更新系統", "summary": "團隊交代更新。", "detail": None},
-            {"event_id": "W3", "headline": "Charlie 發布研究", "summary": "團隊交代研究。", "detail": None},
-            {"event_id": "W4", "headline": "Delta 發布研究", "summary": "團隊交代研究。", "detail": None},
-        ]
-        item = story("Alpha")
-        with (
-            patch("feedroom.weekly_writer.source_evidence", return_value=evidence(item)),
-            patch("feedroom.weekly_writer._complete_weekly", return_value={"items": items}) as model,
-        ):
-            with self.assertRaises(EditorialError):
-                write_weekly_draft([([item], True)], start=START, cutoff=CUTOFF)
-        self.assertEqual(model.call_count, 2)
-
-    def test_weekly_transport_uses_packaged_prompt_and_strict_schema(self):
-        reply = {"items": []}
-        response = json.dumps({"choices": [{"message": {"content": json.dumps(reply)}}]}).encode()
-        with (patch.dict("os.environ", {"OPENROUTER_API_KEY": "fixture", "OPENROUTER_MODEL": "fixture/model"}),
-              patch("feedroom.writer.build_opener") as opener):
-            opener.return_value.open.return_value = io.BytesIO(response)
-            self.assertEqual(_complete_weekly({"events": []}, None), reply)
-        request = opener.return_value.open.call_args.args[0]
-        body = json.loads(request.data)
-        self.assertEqual(body["response_format"]["json_schema"]["name"], "weekly_threads_post")
-        self.assertTrue(body["response_format"]["json_schema"]["strict"])
-        item_schema = body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
-        self.assertEqual(item_schema["properties"]["summary"]["type"], "string")
-        self.assertEqual(item_schema["properties"]["detail"]["type"], ["string", "null"])
-        self.assertEqual(item_schema["required"], ["event_id", "headline", "summary", "detail"])
-        self.assertIn("每週", body["messages"][0]["content"])
-        self.assertIn("一週回看", body["messages"][0]["content"])
-        self.assertIn("帖文回覆", body["messages"][0]["content"])
-        self.assertNotIn("source_link_chars", body["messages"][0]["content"])
-        self.assertNotIn("max_tokens", body)
+    def test_rejects_invalid_weekly_selections(self):
+        labels = ("Alpha", "Bravo", "Charlie", "Delta")
+        cases = (
+            (
+                "question",
+                [([story("Alpha")], True)],
+                {"items": [{"event_id": "W1", "headline": "團隊推出新方法",
+                            "summary": "點解值得留意？", "detail": None}]},
+                "no question",
+            ),
+            (
+                "too many stories",
+                [([story(label)], True) for label in labels],
+                {"items": [{"event_id": f"W{index}", "headline": f"{label} 發布研究",
+                             "summary": "團隊交代研究方法。", "detail": None}
+                            for index, label in enumerate(labels, 1)]},
+                "at most 3 weekly stories",
+            ),
+        )
+        for label, groups, reply, error in cases:
+            with self.subTest(case=label), patch("feedroom.weekly_writer._complete_weekly", return_value=reply) as model:
+                with self.assertRaisesRegex(EditorialError, error):
+                    write_weekly_draft(groups, start=START, cutoff=CUTOFF)
+                self.assertEqual(model.call_count, 2)

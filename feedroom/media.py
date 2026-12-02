@@ -1,7 +1,5 @@
 """Store rendered Threads cards in a private R2 bucket."""
 
-from __future__ import annotations
-
 from datetime import date
 import hashlib
 from pathlib import Path
@@ -12,7 +10,7 @@ from .card_render import CARD_HEIGHT, CARD_WIDTH
 
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_PNG_HEADER_SIZE = 24
+_PNG_DIMENSIONS = b"IHDR" + struct.pack(">II", CARD_WIDTH, CARD_HEIGHT)
 _MAX_BYTES = 8 * 1024 * 1024
 _URL_EXPIRY_SECONDS = 60 * 60
 
@@ -41,17 +39,9 @@ class R2Media:
             urls = []
             for index, (content, digest) in enumerate(cards, 1):
                 key = f"threads/{day}/{index:02d}-{digest}.png"
-                self.client.put_object(
-                    Bucket=self.bucket,
-                    Key=key,
-                    Body=content,
-                    ContentType="image/png",
-                )
-                url = self.client.generate_presigned_url(
-                    "get_object",
-                    Params={"Bucket": self.bucket, "Key": key},
-                    ExpiresIn=_URL_EXPIRY_SECONDS,
-                )
+                obj = {"Bucket": self.bucket, "Key": key}
+                self.client.put_object(**obj, Body=content, ContentType="image/png")
+                url = self.client.generate_presigned_url("get_object", Params=obj, ExpiresIn=_URL_EXPIRY_SECONDS)
                 if not isinstance(url, str) or not url:
                     raise RuntimeError("R2 returned an invalid signed URL.")
                 urls.append(url)
@@ -84,18 +74,7 @@ class R2Media:
             except (OSError, ValueError):
                 raise MediaError("A media card is unavailable.") from None
 
-            if len(content) > _MAX_BYTES or not _supported_png(content):
+            if len(content) > _MAX_BYTES or not content.startswith(_PNG_SIGNATURE) or content[12:24] != _PNG_DIMENSIONS:
                 raise MediaError("Media cards must be 1080 × 1350 PNG files up to 8 MiB.")
             cards.append((content, hashlib.sha256(content).hexdigest()))
         return tuple(cards)
-
-
-def _supported_png(content: bytes) -> bool:
-    """Check the signature and dimensions of a first-party rendered PNG."""
-
-    if len(content) < _PNG_HEADER_SIZE or not content.startswith(_PNG_SIGNATURE):
-        return False
-    if content[12:16] != b"IHDR":
-        return False
-    width, height = struct.unpack(">II", content[16:24])
-    return (width, height) == (CARD_WIDTH, CARD_HEIGHT)

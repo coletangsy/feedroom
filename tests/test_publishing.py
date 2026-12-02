@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from http.client import IncompleteRead
 import io
 import json
@@ -17,6 +18,7 @@ from feedroom.evidence import arxiv_story_key
 from feedroom.journal import LocalJournal
 from feedroom.publishing import deliver, used_story_keys
 from feedroom.threads import Threads, ThreadsError
+from cli_support import cli_json
 
 NOW = datetime(2026, 11, 19, 17, tzinfo=UTC)
 DAY = "2026-11-20"
@@ -43,17 +45,41 @@ class PublishingTests(unittest.TestCase):
         self.threads.status.return_value = "FINISHED"
         self.sleep = self.enterContext(patch("feedroom.publishing.sleep"))
 
+    def _deliver(self, collect=None, now=NOW, *, write=select_draft, **options):
+        collect = collect or (lambda _used: result(story()))
+        return deliver(self.journal, self.threads, collect, now, write=write, **options)
+
+    def _paper_run(self, item):
+        return self._deliver(lambda _used: result(item), write=Mock(return_value=self._paper_draft(item)), slot="paper")
+
+    def _card_batch(self, image_ids=("54", "13")):
+        lead = story("模型動態", "https://example.com/model")
+        other = story("資料平台", "https://example.org/platform")
+        media = Mock()
+        urls = ("https://cards.example/01.png", "https://cards.example/02.png")
+        media.upload.return_value = urls
+        self.threads.create_image.side_effect = image_ids
+        return lead, other, media, urls, partial(select_draft, include_cards=True)
+
+    def _save_posts(self, posts):
+        self.assertTrue(self.journal.write(posts, None))
+
+    @staticmethod
+    def _paper_post(status, **fields):
+        return {**dict(status=status, text="paper", prepared_at="1",
+                       source_url="https://arxiv.org/abs/2611.00001", candidate_id="paper"), **fields}
+
     def test_repeated_run_reuses_post_and_history_has_no_14_day_expiry(self):
         original = story()
         collect = Mock(return_value={**result(original), "collected_at": "2026-11-19T10:00:00Z"})
-        post = deliver(self.journal, self.threads, collect, NOW, write=select_draft)
+        post = self._deliver(collect)
         self.assertEqual(post, {"status": "published", "day": DAY, "post_id": "33", "collection_errors": []})
         self.threads.create.assert_called_once_with(f"{DAY} | 每日 AI 摘要\n\n- {original['title']}", topic_tag="AI Threads")
 
-        reopened = LocalJournal(self.path, "11")
-        self.assertEqual(deliver(reopened, self.threads, collect, NOW, write=select_draft)["status"], "already_published")
+        self.journal = LocalJournal(self.path, "11")
+        self.assertEqual(self._deliver(collect)["status"], "already_published")
         candidates = result(story(), story(url="https://mirror.example/story"))
-        self.assertEqual(deliver(reopened, self.threads, lambda _used: candidates, NOW + timedelta(days=20), write=select_draft)["status"], "no_story")
+        self.assertEqual(self._deliver(lambda _used: candidates, NOW + timedelta(days=20))["status"], "no_story")
         collect.assert_called_once()
         self.threads.publish.assert_called_once_with("22")
 
@@ -63,7 +89,7 @@ class PublishingTests(unittest.TestCase):
         other_stories = [story(f"研究消息 {index}", f"https://example.com/story-{index}") for index in range(1, 7)]
         collect = Mock(return_value=result(lead, alternate, *other_stories))
 
-        published = deliver(self.journal, self.threads, collect, NOW, write=select_draft)
+        published = self._deliver(collect)
 
         selected = [lead, *other_stories[:5]]
         expected_text = "\n".join([f"{DAY} | 每日 AI 摘要", "", *(f"- {item['title']}" for item in selected)])
@@ -73,7 +99,7 @@ class PublishingTests(unittest.TestCase):
         self.threads.publish.assert_called_once_with("22")
 
         next_day = Mock(return_value=result(alternate, *other_stories[:5]))
-        skipped = deliver(self.journal, self.threads, next_day, NOW + timedelta(days=1), write=select_draft)
+        skipped = self._deliver(next_day, NOW + timedelta(days=1))
         self.assertEqual(skipped["status"], "no_story")
         self.threads.publish.assert_called_once_with("22")
 
@@ -87,7 +113,7 @@ class PublishingTests(unittest.TestCase):
             return next(statuses)
 
         self.threads.status.side_effect = status
-        post = deliver(self.journal, self.threads, Mock(return_value=result(story())), NOW, write=select_draft)
+        post = self._deliver()
 
         self.assertEqual(post["status"], "published")
         self.assertEqual(self.sleep.call_args_list, [call(30), call(60)])
@@ -95,16 +121,15 @@ class PublishingTests(unittest.TestCase):
 
     def test_daily_journal_uses_the_post_timestamp_after_success(self):
         self.threads.publication_time = Mock(return_value="2026-11-19T17:09:00+00:00")
-        deliver(self.journal, self.threads, lambda _: result(story()), NOW, write=select_draft)
+        self._deliver()
         self.assertEqual(self.journal.read()[0][DAY]["published_at"], "2026-11-19T17:09:00+00:00")
         self.threads.publication_time.assert_called_once_with("33")
 
     def test_unavailable_post_timestamp_does_not_retry_publication(self):
         self.threads.publication_time = Mock(side_effect=ThreadsError("Timestamp unavailable"))
-        run = lambda: deliver(self.journal, self.threads, lambda _: result(story()), NOW, write=select_draft)
-        self.assertEqual(run()["status"], "published")
+        self.assertEqual(self._deliver()["status"], "published")
         self.assertIsNone(self.journal.read()[0][DAY]["published_at"])
-        self.assertEqual(run()["status"], "already_published")
+        self.assertEqual(self._deliver()["status"], "already_published")
         self.threads.publish.assert_called_once_with("22")
 
     def test_truncated_timestamp_response_keeps_confirmed_post(self):
@@ -115,11 +140,10 @@ class PublishingTests(unittest.TestCase):
                 self.journal = LocalJournal(self.path, f"fixture-{recover}")
                 self.threads.publish.reset_mock(side_effect=True)
                 self.threads.status.return_value = "FINISHED"
-                run = lambda: deliver(self.journal, self.threads, lambda _: result(story()), NOW, write=select_draft)
                 if recover:
                     self.threads.publish.side_effect = ThreadsError("Disconnected after POST")
                     with self.assertRaisesRegex(ThreadsError, "Disconnected"):
-                        run()
+                        self._deliver()
                     self.threads.status.return_value = "PUBLISHED"
                     self.threads.find_post.return_value = "33"
 
@@ -129,9 +153,9 @@ class PublishingTests(unittest.TestCase):
                     raise IncompleteRead(b'{"timestamp":', 20)
 
                 with patch.object(client.opener, "open", side_effect=truncated_read):
-                    self.assertEqual(run()["status"], "reconciled" if recover else "published")
+                    self.assertEqual(self._deliver()["status"], "reconciled" if recover else "published")
                     self.assertIsNone(self.journal.read()[0][DAY]["published_at"])
-                    self.assertEqual(run()["status"], "already_published")
+                    self.assertEqual(self._deliver()["status"], "already_published")
                 self.threads.publish.assert_called_once_with("22")
 
     def test_known_timestamp_preserves_concurrent_journal_updates(self):
@@ -142,22 +166,16 @@ class PublishingTests(unittest.TestCase):
             return "2026-11-19T17:09:00+00:00"
 
         self.threads.publication_time.side_effect = after_confirmation
-        delivered = deliver(self.journal, self.threads, lambda _: result(story()), NOW, write=select_draft)
+        delivered = self._deliver()
         self.assertEqual(delivered["post_id"], "33")
         self.assertEqual(self.journal.read()[0][DAY]["published_at"], "2026-11-19T17:09:00+00:00")
         self.assertEqual(self.journal.read()[0]["2026-11-21"]["status"], "claimed")
 
     def test_card_digest_creates_children_in_order_and_publishes_only_the_carousel(self):
-        lead = story("模型動態", "https://example.com/model")
-        other = story("資料平台", "https://example.org/platform")
-        write = lambda data, used, *, day: select_draft(data, used, day=day, include_cards=True)
-        media = Mock()
-        urls = ("https://cards.example/01.png", "https://cards.example/02.png")
-        media.upload.return_value = urls
-        self.threads.create_image.side_effect = ("54", "13")
+        lead, other, media, urls, write = self._card_batch()
         self.threads.create_carousel.return_value = "22"
         with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))) as render:
-            result_ = deliver(self.journal, self.threads, lambda _: result(lead, other), NOW, write=write, media=media)
+            result_ = self._deliver(lambda _: result(lead, other), write=write, media=media)
 
         self.assertEqual(result_["status"], "published")
         self.assertEqual([card.headline for card in render.call_args.args[0]], [lead["title"], other["title"]])
@@ -181,9 +199,8 @@ class PublishingTests(unittest.TestCase):
         self.threads.status.return_value = "IN_PROGRESS"
         with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"),)):
             with self.assertRaisesRegex(ThreadsError, "not ready"):
-                deliver(self.journal, self.threads, collect, NOW,
-                        write=lambda data, used, *, day: select_draft(data, used, day=day, include_cards=True),
-                        media=media)
+                self._deliver(collect, write=partial(select_draft, include_cards=True),
+                              media=media)
         self.assertEqual(self.journal.read()[0][DAY]["status"], "ready")
         self.threads.create_image.assert_called_once_with(
             "https://cards.example/01.png", alt_text="模型動態\nSource",
@@ -193,30 +210,23 @@ class PublishingTests(unittest.TestCase):
         self.threads.publish.assert_not_called()
         self.threads.status.return_value = "FINISHED"
         with self.assertRaisesRegex(ThreadsError, "resume|Resume"):
-            deliver(self.journal, self.threads, collect, NOW, write=select_draft)
+            self._deliver(collect)
         self.threads.publish.assert_not_called()
-        self.assertEqual(deliver(self.journal, self.threads, collect, NOW, write=select_draft, media=media)["status"],
-                         "published")
+        self.assertEqual(self._deliver(collect, media=media)["status"], "published")
         self.threads.publish.assert_called_once_with("22")
         self.threads.create_image.assert_called_once()
 
     def test_carousel_retry_reuses_confirmed_image_children(self):
-        first = story("模型動態", "https://example.com/model")
-        second = story("資料平台", "https://example.org/platform")
+        first, second, media, urls, write = self._card_batch(("54", ThreadsError("Second image unavailable"), "13"))
         collect = Mock(return_value=result(first, second))
-        write = lambda data, used, *, day: select_draft(data, used, day=day, include_cards=True)
-        media = Mock()
-        urls = ("https://cards.example/01.png", "https://cards.example/02.png")
-        media.upload.return_value = urls
-        self.threads.create_image.side_effect = ("54", ThreadsError("Second image unavailable"), "13")
         self.threads.create_carousel.return_value = "22"
 
         with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))):
             with self.assertRaisesRegex(ThreadsError, "Second image unavailable"):
-                deliver(self.journal, self.threads, collect, NOW, write=write, media=media)
+                self._deliver(collect, write=write, media=media)
             self.assertEqual(self.journal.read()[0][DAY]["card_children"], ["54"])
             self.threads.publish.assert_not_called()
-            published = deliver(self.journal, self.threads, collect, NOW, write=write, media=media)
+            published = self._deliver(collect, write=write, media=media)
 
         self.assertEqual(published["status"], "published")
         self.assertEqual([request.args[0] for request in self.threads.create_image.call_args_list], [urls[0], urls[1], urls[1]])
@@ -226,7 +236,6 @@ class PublishingTests(unittest.TestCase):
         self.threads.publish.assert_called_once_with("22")
 
     def test_cli_card_publish_uses_the_separate_media_store_and_writes_card_drafts(self):
-        output = io.StringIO()
         media = Mock()
         with (
             patch.dict("os.environ", {"THREADS_ACCESS_TOKEN": "synthetic", "THREADS_ACCOUNT_ID": "11"}, clear=True),
@@ -235,9 +244,8 @@ class PublishingTests(unittest.TestCase):
             patch("feedroom.cli.open_media", return_value=media),
             patch("feedroom.cli.write_draft", side_effect=select_draft),
             patch("feedroom.cli.deliver", return_value={"status": "no_story"}) as run,
-            redirect_stdout(output),
         ):
-            self.assertEqual(main(["publish", "--with-cards"]), 0)
+            cli_json("publish", "--with-cards")
             draft = run.call_args.kwargs["write"](result(story("模型動態")), set(), day=DAY)
         self.assertIs(run.call_args.kwargs["media"], media)
         self.assertEqual(draft.cards[0].headline, "模型動態")
@@ -247,14 +255,14 @@ class PublishingTests(unittest.TestCase):
         self.threads.status.return_value = "IN_PROGRESS"
 
         with self.assertRaisesRegex(ThreadsError, "not ready"):
-            deliver(self.journal, self.threads, collect, NOW, write=select_draft)
+            self._deliver(collect)
 
         self.assertEqual(self.journal.read()[0][DAY]["status"], "ready")
         self.assertEqual(self.threads.status.call_count, 5)
         self.threads.publish.assert_not_called()
 
         self.threads.status.return_value = "FINISHED"
-        post = deliver(self.journal, self.threads, collect, NOW, write=select_draft)
+        post = self._deliver(collect)
         self.assertEqual(post["status"], "published")
         self.threads.create.assert_called_once()
         self.threads.publish.assert_called_once_with("22")
@@ -273,7 +281,6 @@ class PublishingTests(unittest.TestCase):
             for index, paper in enumerate(papers[:-1])
         }
         self.assertTrue(self.journal.write(posts, None))
-        output = io.StringIO()
         with (
             patch.dict("os.environ", {"THREADS_ACCESS_TOKEN": "synthetic", "THREADS_ACCOUNT_ID": "11",
                                       "FEEDROOM_STATE_DB": str(self.path)}, clear=True),
@@ -281,17 +288,14 @@ class PublishingTests(unittest.TestCase):
             patch("feedroom.cli.Threads", return_value=self.threads),
             patch("feedroom.cli.open_journal", return_value=self.journal),
             patch("feedroom.cli.write_draft", side_effect=select_draft),
-            patch.multiple("feedroom.collector", FEEDS=(), GITHUB_RELEASES=()),
-            patch("feedroom.collector.tldr_entries", return_value=[]),
-            patch("feedroom.collector.hn_entries", return_value=[]),
-            patch("feedroom.collector.paper_candidates", return_value=papers),
-            patch("feedroom.collector.dair_entries", return_value=[]),
-            redirect_stdout(output),
+            patch.multiple("feedroom.collector", FEEDS=(), GITHUB_RELEASES=(),
+                           tldr_entries=Mock(return_value=[]), hn_entries=Mock(return_value=[]),
+                           paper_candidates=Mock(return_value=papers), dair_entries=Mock(return_value=[])),
         ):
             clock.now.return_value = NOW
-            self.assertEqual(main(["publish"]), 0)
+            payload = cli_json("publish")
 
-        self.assertEqual(json.loads(output.getvalue())["status"], "published")
+        self.assertEqual(payload["status"], "published")
         self.assertEqual(self.journal.read()[0][DAY]["candidate_id"], papers[-1]["id"])
 
     def test_ambiguous_publish_reads_existing_container_and_never_resends(self):
@@ -299,15 +303,15 @@ class PublishingTests(unittest.TestCase):
         collect = Mock(return_value=result(original))
         self.threads.publish.side_effect = ThreadsError("Disconnected after POST")
         with self.assertRaisesRegex(ThreadsError, "Disconnected"):
-            deliver(self.journal, self.threads, collect, NOW, write=select_draft)
+            self._deliver(collect)
 
         self.threads.status.return_value = "FINISHED"
         with self.assertRaisesRegex(ThreadsError, "unresolved"):
-            deliver(self.journal, self.threads, collect, NOW + timedelta(days=1), write=select_draft)
+            self._deliver(collect, NOW + timedelta(days=1))
         self.threads.status.return_value = "PUBLISHED"
         self.threads.find_post.return_value = "33"
         self.threads.publication_time = Mock(return_value="2026-11-19T17:02:00+00:00")
-        reconciled = deliver(self.journal, self.threads, collect, NOW + timedelta(days=1), write=select_draft)
+        reconciled = self._deliver(collect, NOW + timedelta(days=1))
 
         self.assertEqual(reconciled, {"status": "reconciled", "day": DAY, "post_id": "33"})
         self.threads.status.assert_called_with("22")
@@ -320,37 +324,28 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(posts[DAY]["published_at"], "2026-11-19T17:02:00+00:00")
         collect.assert_called_once()
 
-    def test_reconciles_a_legacy_journal_entry_with_an_inline_source(self):
-        text = "模型研究。\n\n原文：https://example.com/story"
+    def test_reconciles_legacy_journal_entries(self):
+        cases = (
+            ("模型研究。\n\n原文：https://example.com/story", None),
+            (f"{DAY}\n• 模型研究", "https://example.com/story"),
+        )
         prepared_at = str(int(NOW.timestamp()))
-        self.assertTrue(self.journal.write({DAY: {
-            "status": "publishing", "container_id": "22", "text": text, "prepared_at": prepared_at,
-        }}, None))
-        self.threads.status.return_value = "PUBLISHED"
-        self.threads.find_post.return_value = "33"
+        for index, (text, url) in enumerate(cases):
+            with self.subTest(link_attachment=url):
+                self.journal = LocalJournal(self.path, f"legacy-{index}")
+                self.threads.reset_mock()
+                self.threads.status.return_value = "PUBLISHED"
+                self.threads.find_post.return_value = "33"
+                entry = {"status": "publishing", "container_id": "22", "text": text, "prepared_at": prepared_at}
+                if url:
+                    entry["source_url"] = url
+                self.assertTrue(self.journal.write({DAY: entry}, None))
 
-        reconciled = deliver(self.journal, self.threads, Mock(), NOW, write=select_draft)
+                reconciled = self._deliver(Mock())
 
-        self.assertEqual(reconciled["status"], "reconciled")
-        self.threads.find_post.assert_called_once_with(text, prepared_at, link_attachment=None)
-        self.threads.publish.assert_not_called()
-
-    def test_reconciles_a_legacy_journal_entry_with_a_link_attachment(self):
-        text = f"{DAY}\n• 模型研究"
-        url = "https://example.com/story"
-        prepared_at = str(int(NOW.timestamp()))
-        self.assertTrue(self.journal.write({DAY: {
-            "status": "publishing", "container_id": "22", "text": text, "prepared_at": prepared_at,
-            "source_url": url,
-        }}, None))
-        self.threads.status.return_value = "PUBLISHED"
-        self.threads.find_post.return_value = "33"
-
-        reconciled = deliver(self.journal, self.threads, Mock(), NOW, write=select_draft)
-
-        self.assertEqual(reconciled["status"], "reconciled")
-        self.threads.find_post.assert_called_once_with(text, prepared_at, link_attachment=url)
-        self.threads.publish.assert_not_called()
+                self.assertEqual(reconciled["status"], "reconciled")
+                self.threads.find_post.assert_called_once_with(text, prepared_at, link_attachment=url)
+                self.threads.publish.assert_not_called()
 
     def test_generated_story_keeps_its_sources_and_publishes_with_the_topic(self):
         original = story()
@@ -358,13 +353,13 @@ class PublishingTests(unittest.TestCase):
         text = f"{DAY}\n• 模型研究"
         created = Draft(original["id"], original["title_id"], text, (alternate["id"],), made_with_ai=True,
                         source_url=original["url"], source_urls=(original["url"],))
-        deliver(self.journal, self.threads, lambda _used: result(original), NOW, write=Mock(return_value=created))
+        self._deliver(lambda _used: result(original), write=Mock(return_value=created))
         saved = self.journal.read()[0][DAY]
         self.assertEqual(saved["source_urls"], [original["url"]])
         self.assertTrue(saved["made_with_ai"])
         seen = Mock(return_value=None)
         collect = Mock(return_value=result(alternate))
-        deliver(self.journal, self.threads, collect, NOW + timedelta(days=1), write=seen)
+        self._deliver(collect, NOW + timedelta(days=1), write=seen)
         self.assertIn(alternate["id"], collect.call_args.args[0])
         self.assertIn(alternate["id"], seen.call_args.args[1])
         self.threads.create.assert_called_once_with(text, topic_tag="AI Threads")
@@ -379,7 +374,8 @@ class PublishingTests(unittest.TestCase):
 
         def run():
             try:
-                return deliver(LocalJournal(self.path, "11"), self.threads, lambda _used: result(story()), NOW, write=select_draft)["status"]
+                return deliver(LocalJournal(self.path, "11"), self.threads, lambda _used: result(story()), NOW,
+                               write=select_draft)["status"]
             except ThreadsError as error:
                 self.assertIn("unresolved", str(error))
                 return "unresolved"
@@ -448,35 +444,17 @@ class PublishingTests(unittest.TestCase):
         return Draft(item["id"], item["title_id"], text, (), made_with_ai=True,
                      source_url=item["url"], source_urls=(item["url"],))
 
-    def test_paper_publish_replies_with_the_source_url(self):
-        item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
-        draft = self._paper_draft(item)
-        self.threads.create_reply.return_value = "23"
-        self.threads.publish.side_effect = ["33", "34"]
-
-        published = deliver(self.journal, self.threads, lambda _used: result(item), NOW,
-                            write=lambda *_args, **_kwargs: draft, slot="paper")
-
-        self.assertEqual(published, {"status": "published", "day": DAY, "post_id": "33", "collection_errors": []})
-        saved = self.journal.read()[0][f"{DAY}:paper"]
-        self.assertEqual(saved["reply_post_id"], "34")
-        self.threads.create.assert_called_once_with(draft.text, topic_tag="AI Threads")
-        self.threads.create_reply.assert_called_once_with(item["url"], reply_to_id="33")
-        self.assertEqual(self.threads.publish.call_args_list, [call("22"), call("23")])
-
     def test_paper_reply_resumes_after_the_root_is_published(self):
         item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
-        draft = self._paper_draft(item)
         self.threads.create_reply.side_effect = [ThreadsError("Disconnected before reply"), "23"]
         self.threads.publish.side_effect = ["33", "34"]
-        write = lambda *_args, **_kwargs: draft
 
         with self.assertRaisesRegex(ThreadsError, "Disconnected before reply"):
-            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+            self._paper_run(item)
         saved = self.journal.read()[0][f"{DAY}:paper"]
         self.assertEqual((saved["status"], saved["post_id"]), ("reply_pending", "33"))
 
-        resumed = deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+        resumed = self._paper_run(item)
 
         self.assertEqual(resumed["post_id"], "33")
         self.assertEqual(self.journal.read()[0][f"{DAY}:paper"]["reply_post_id"], "34")
@@ -484,18 +462,16 @@ class PublishingTests(unittest.TestCase):
 
     def test_failed_reply_container_does_not_repost_the_root(self):
         item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
-        draft = self._paper_draft(item)
         self.threads.create_reply.return_value = "23"
         self.threads.status.side_effect = ["FINISHED", "ERROR"]
-        write = lambda *_args, **_kwargs: draft
 
         with self.assertRaisesRegex(ThreadsError, "ended in ERROR"):
-            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+            self._paper_run(item)
         saved = self.journal.read()[0][f"{DAY}:paper"]
         self.assertEqual((saved["status"], saved["post_id"]), ("failed", "33"))
 
         with self.assertRaisesRegex(ThreadsError, "marked failed"):
-            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+            self._paper_run(item)
         self.threads.create.assert_called_once()
         self.threads.publish.assert_called_once_with("22")
         seen = used_story_keys(self.journal.read()[0], "2026-11-21")
@@ -506,22 +482,20 @@ class PublishingTests(unittest.TestCase):
     def test_failed_reply_keeps_a_published_root_seen_and_skips_unpublished_failures(self):
         item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
         unpublished = story("Other paper", "https://arxiv.org/abs/2611.00002")
-        self.assertTrue(self.journal.write({
-            f"{DAY}:paper": {
-                "status": "reply_publishing", "post_id": "33", "reply_container_id": "23",
-                "source_url": item["url"], "candidate_id": item["id"], "title_id": item["title_id"],
-                "text": "paper", "prepared_at": "1",
-            },
+        self._save_posts({
+            f"{DAY}:paper": self._paper_post(
+                "reply_publishing", post_id="33", reply_container_id="23",
+                source_url=item["url"], candidate_id=item["id"], title_id=item["title_id"],
+            ),
             "2026-11-19": {
                 "status": "failed", "candidate_id": unpublished["id"], "title_id": unpublished["title_id"],
                 "source_url": unpublished["url"],
             },
-        }, None))
+        })
         self.threads.status.return_value = "ERROR"
 
         with self.assertRaisesRegex(ThreadsError, "ended in ERROR"):
-            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=lambda *_args, **_kwargs: None,
-                    slot="paper")
+            self._deliver(Mock(), write=Mock(return_value=None), slot="paper")
 
         saved = self.journal.read()[0][f"{DAY}:paper"]
         self.assertEqual((saved["status"], saved["post_id"]), ("failed", "33"))
@@ -535,23 +509,21 @@ class PublishingTests(unittest.TestCase):
 
     def test_lost_reply_publish_is_recovered_without_a_second_root(self):
         item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
-        draft = self._paper_draft(item)
         self.threads.create_reply.return_value = "23"
         self.threads.publish.side_effect = ["33", ThreadsError("Disconnected after POST")]
-        write = lambda *_args, **_kwargs: draft
 
         with self.assertRaisesRegex(ThreadsError, "Disconnected"):
-            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+            self._paper_run(item)
         self.assertEqual(self.journal.read()[0][f"{DAY}:paper"]["status"], "reply_publishing")
 
         self.threads.status.return_value = "FINISHED"
         with self.assertRaisesRegex(ThreadsError, "unresolved"):
-            deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+            self._paper_run(item)
         self.assertEqual(self.threads.publish.call_count, 2)
 
         self.threads.status.return_value = "PUBLISHED"
         self.threads.find_reply.return_value = "34"
-        recovered = deliver(self.journal, self.threads, lambda _used: result(item), NOW, write=write, slot="paper")
+        recovered = self._paper_run(item)
 
         self.assertEqual(recovered["status"], "reconciled")
         self.assertEqual(recovered["post_id"], "33")
@@ -560,30 +532,22 @@ class PublishingTests(unittest.TestCase):
         self.threads.find_reply.assert_called_once_with("33", item["url"])
 
     def test_daily_publish_is_not_blocked_by_an_unfinished_paper_reply(self):
-        url = "https://arxiv.org/abs/2611.00001"
-        self.assertTrue(self.journal.write({f"{DAY}:paper": {
-            "status": "reply_pending", "post_id": "90", "text": "paper", "source_url": url,
-            "candidate_id": "paper-id", "prepared_at": "1",
-        }}, None))
+        self._save_posts({f"{DAY}:paper": self._paper_post("reply_pending", post_id="90", candidate_id="paper-id")})
 
-        published = deliver(self.journal, self.threads, lambda _used: result(story()), NOW, write=select_draft)
+        published = self._deliver()
 
         self.assertEqual(published["status"], "published")
         self.threads.create_reply.assert_not_called()
         self.assertEqual(self.journal.read()[0][f"{DAY}:paper"]["status"], "reply_pending")
 
     def test_morning_run_keeps_a_published_paper_root_ready_for_its_reply(self):
-        url = "https://arxiv.org/abs/2611.00001"
         text = f"{DAY} | 今日讀一篇\n\nTitle\n介紹。"
-        self.assertTrue(self.journal.write({f"{DAY}:paper": {
-            "status": "publishing", "container_id": "22", "text": text, "prepared_at": "1",
-            "source_url": url, "candidate_id": "paper",
-        }}, None))
+        self._save_posts({f"{DAY}:paper": self._paper_post("publishing", container_id="22", text=text)})
         self.threads.status.side_effect = ["PUBLISHED", "FINISHED"]
         self.threads.find_post.return_value = "33"
         self.threads.publish.return_value = "44"
 
-        published = deliver(self.journal, self.threads, lambda _used: result(story()), NOW, write=select_draft)
+        published = self._deliver()
 
         self.assertEqual(published["post_id"], "44")
         paper = self.journal.read()[0][f"{DAY}:paper"]

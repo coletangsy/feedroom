@@ -38,25 +38,23 @@ def story_keys(item: dict) -> set[str]:
 
 
 def group_stories(candidates: list[dict]) -> list[list[dict]]:
-    groups: list[list[dict]] = []
-    indexed_titles: list[list[tuple[str, set[str]]]] = []
+    groups: list[list[tuple[dict, set[str]]]] = []
     for item in candidates:
         title, url = item["title"], item["url"]
         if item["section"] not in {"latest", "reading"} or not is_article_url(url) or item["id"] != item_id(url, title):
             continue
         words = set(re.findall(r"[a-z0-9][a-z0-9.-]{2,}", title.lower())) - STOP_WORDS
-        for group, titles in zip(groups, indexed_titles):
-            if item["section"] == group[0]["section"] and any(
-                url == other_url or (len(words & other_words) >= 3 and len(words & other_words) / len(words | other_words) >= 0.7)
-                for other_url, other_words in titles
+        for group in groups:
+            if item["section"] == group[0][0]["section"] and any(
+                url == other["url"] or (len(words & tokens) >= 3 and len(words & tokens) / len(words | tokens) >= 0.7)
+                for other, tokens in group
             ):
-                group.append(item)
-                titles.append((url, words))
                 break
         else:
-            groups.append([item])
-            indexed_titles.append([(url, words)])
-    return groups
+            group = []
+            groups.append(group)
+        group.append((item, words))
+    return [[item for item, _ in group] for group in groups]
 
 
 class ArticleReader:

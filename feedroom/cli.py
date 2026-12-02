@@ -15,12 +15,12 @@ import sys
 from .briefing import HKT, CardDraft, Draft, select_draft
 from .card_render import render_cards
 from .collector import add_arguments, collect, collect_from_args, parse_date
-from .journal import JournalError, LocalJournal
+from .journal import JournalError, LocalJournal, read_posts
 from .media import MediaError, R2Media
 from .paper import load_reading, save_reading, select_paper
 from .publishing import deliver, used_story_keys
 from .threads import Threads, ThreadsError, threads_id
-from .weekly import daily_posts, daily_story_references, weekly_groups, weekly_publish_window, weekly_window
+from .weekly import daily_story_references, weekly_groups, weekly_publish_window, weekly_window
 from .weekly_writer import write_weekly_draft
 from .writer import EditorialError, write_draft
 
@@ -51,8 +51,12 @@ def r2_client(prefix: str):
     )
 
 
+def journal_path() -> Path:
+    return Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3"))
+
+
 def open_journal(account_id: str):
-    return LocalJournal(Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3")), account_id)
+    return LocalJournal(journal_path(), account_id)
 
 
 def open_media() -> R2Media:
@@ -69,14 +73,16 @@ def preview_output(result: dict, draft: Draft | None, cards_dir: Path | None, *,
 
 
 def weekly_input(posts: dict, start: datetime, cutoff: datetime, *, candidates: Path | None = None) -> dict:
+    references = None
     if candidates is not None:
         result = json.loads(candidates.read_text(encoding="utf-8"))
     else:
+        references = daily_story_references(posts, start, cutoff)
         hours = ceil((cutoff - start).total_seconds() / 3600)
-        keys, _ = daily_story_references(posts, start, cutoff)
         result = collect(hours, 150, reading_lookback_days=7, include_aggregators=False, as_of=cutoff,
-                         week_start=start, daily_keys=keys)
-    groups = weekly_groups(result["candidates"], posts, start, cutoff, listed_daily_links=result.get("listed_daily_links"))
+                         week_start=start, daily_keys=references[0])
+    groups = weekly_groups(result["candidates"], posts, start, cutoff, references=references,
+                           listed_daily_links=result.get("listed_daily_links"))
     return {**result, "groups": groups}
 
 
@@ -85,16 +91,14 @@ def weekly_preview(args: argparse.Namespace) -> dict:
     account = (args.account or "").strip()
     if not account:
         raise ValueError("Specify --account or set THREADS_ACCOUNT_ID to read the daily journal.")
-    result = weekly_input(daily_posts(args.daily_journal, account), start, cutoff, candidates=args.candidates)
+    result = weekly_input(read_posts(args.daily_journal, account), start, cutoff, candidates=args.candidates)
     draft = write_weekly_draft(result["groups"], start=start, cutoff=cutoff)
-    output = preview_output(result, draft, args.cards_dir, weekly=True)
-    output["coverage"] = {"start": start.isoformat(), "cutoff": cutoff.isoformat()}
-    return output
+    return {**preview_output(result, draft, args.cards_dir, weekly=True),
+            "coverage": {"start": start.isoformat(), "cutoff": cutoff.isoformat()}}
 
 
 def reading_path(account: str) -> Path:
-    state = Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3"))
-    return state.with_name(f"reading-{threads_id(account)}.json")
+    return journal_path().with_name(f"reading-{threads_id(account)}.json")
 
 
 def collect_daily(args: argparse.Namespace, path: Path, used: set[str]) -> dict:
@@ -107,18 +111,13 @@ def collect_daily(args: argparse.Namespace, path: Path, used: set[str]) -> dict:
 
 
 def paper_input(now: datetime, account: str, used: set[str], provided: dict | None = None) -> dict:
-    cached = provided
-    if cached is None and account:
-        cached = load_reading(reading_path(account), now)
+    cached = load_reading(reading_path(account), now) if provided is None and account else provided
     return select_paper(cached, lambda ids: collect(0, 8, as_of=now, published_ids=ids, reading_only=True),
                         used, day=now.astimezone(HKT).date().isoformat(), provided=provided is not None)
 
 
 def paper_preview_history(account: str) -> dict:
-    if not account:
-        return {}
-    posts, _ = open_journal(threads_id(account)).read()
-    return posts
+    return read_posts(journal_path(), threads_id(account), missing_ok=True) if account else {}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -136,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     weekly = commands.add_parser("weekly-preview", help="Preview a Cantonese weekly digest and optional PNG cards.")
     weekly.add_argument("--as-of", required=True, help="Cutoff as an ISO timestamp with a time zone.")
     weekly.add_argument("--account", default=os.environ.get("THREADS_ACCOUNT_ID"), help="Account in the daily SQLite journal.")
-    weekly.add_argument("--daily-journal", type=Path, default=Path(os.environ.get("FEEDROOM_STATE_DB", "state/threads.sqlite3")),
+    weekly.add_argument("--daily-journal", type=Path, default=journal_path(),
                         help="Read the daily SQLite journal without updating it.")
     weekly.add_argument("--candidates", type=Path, help="Read an existing collector JSON file.")
     weekly.add_argument("--cards-dir", type=Path, help="Render weekly PNGs into a new directory.")
@@ -172,29 +171,27 @@ def main(argv: list[str] | None = None) -> int:
             day = now.astimezone(HKT).date().isoformat()
             used = used_story_keys(paper_preview_history(account), day)
             result = paper_input(now, account, used, provided)
-            output = preview_output(result, result["draft"], None)
-            output["candidate_source"] = result["candidate_source"]
+            output = {**preview_output(result, result["draft"], None), "candidate_source": result["candidate_source"]}
         else:
             now = datetime.now(UTC)
-            if args.command == "weekly-publish":
+            weekly = args.command == "weekly-publish"
+            if weekly:
                 start, cutoff = weekly_publish_window(args.as_of, now)
             threads = Threads(required_env("THREADS_ACCESS_TOKEN"), required_env("THREADS_ACCOUNT_ID"))
             threads.verify_account()
-            media = open_media() if args.command == "weekly-publish" or (args.command == "publish" and args.with_cards) else None
+            media = open_media() if weekly or getattr(args, "with_cards", False) else None
             journal = open_journal(threads.account_id)
+            send = partial(deliver, journal, threads, now=now, media=media)
             if args.command == "paper-publish":
-                output = deliver(journal, threads, lambda used: paper_input(now, threads.account_id, used),
-                                 now, write=lambda result, used, day: result["draft"], slot="paper")
-            elif args.command == "weekly-publish":
-                output = deliver(
-                    journal, threads, lambda used: weekly_input(journal.read()[0], start, cutoff), now,
-                    write=lambda result, used, day: write_weekly_draft(result["groups"], start=start, cutoff=cutoff),
-                    media=media, slot="weekly", scheduled_day=cutoff.date(),
-                )
+                output = send(partial(paper_input, now, threads.account_id), slot="paper",
+                              write=lambda result, used, day: result["draft"])
+            elif weekly:
+                output = send(lambda used: weekly_input(journal.read()[0], start, cutoff), slot="weekly",
+                              scheduled_day=cutoff.date(),
+                              write=lambda result, used, day: write_weekly_draft(result["groups"], start=start, cutoff=cutoff))
             else:
-                output = deliver(journal, threads, partial(collect_daily, args, reading_path(threads.account_id)), now,
-                                 write=partial(write_draft, include_cards=True) if media is not None else write_draft,
-                                 media=media)
+                write = partial(write_draft, include_cards=True) if media is not None else write_draft
+                output = send(partial(collect_daily, args, reading_path(threads.account_id)), write=write)
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return int(output.get("status") == "collection_incomplete")
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, JournalError, MediaError, ThreadsError, EditorialError) as error:

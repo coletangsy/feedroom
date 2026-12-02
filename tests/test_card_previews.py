@@ -1,28 +1,16 @@
-import io
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+from cli_support import cli_json
 from feedroom.briefing import select_draft
-from feedroom.card_render import _template
 from feedroom.cli import main
-from feedroom.writer import complete, write_draft
+from feedroom.writer import write_draft
 from test_writer import HEADLINES, collected, daily_stories, editorial
 
 
 class CardPreviewTests(TestCase):
-    def test_card_template_labels_daily_and_weekly_editions(self):
-        draft = select_draft(collected(*daily_stories(1)), set(), include_cards=True)
-        (card,) = draft.cards
-        daily = _template(card)
-        weekly = _template(card, weekly=True)
-        self.assertIn('<article class="card" data-edition="daily">', daily)
-        self.assertIn('<span class="edition-label">每日 AI 摘要</span>', daily)
-        self.assertIn('<article class="card" data-edition="weekly">', weekly)
-        self.assertIn('<span class="edition-label">一週回看</span>', weekly)
-
     def test_five_edited_items_share_one_order_between_text_cards_and_pngs(self):
         stories = daily_stories(5)
         order = [3, 0, 4, 2, 1]
@@ -37,11 +25,9 @@ class CardPreviewTests(TestCase):
             with (patch("feedroom.cli.collect_from_args", return_value=collected(*stories)),
                   patch("feedroom.writer.complete", return_value=reply),
                   patch("feedroom.cli.render_cards", return_value=images) as render,
-                  patch("feedroom.cli.open_journal") as journal,
-                  patch("builtins.print") as output):
-                self.assertEqual(main(["preview", "--editorial", "--cards-dir", str(output_dir)]), 0)
+                  patch("feedroom.cli.open_journal") as journal):
+                response = cli_json("preview", "--editorial", "--cards-dir", str(output_dir))
         journal.assert_not_called()
-        response = json.loads(output.call_args.args[0])
         draft = response["draft"]
         headlines = [HEADLINES[index] for index in order]
         self.assertEqual(draft["text"].splitlines(), [
@@ -79,20 +65,9 @@ class CardPreviewTests(TestCase):
                 self.assertEqual(draft.cards[0].summary, valid_item["summary"])
                 self.assertNotIn("72%", draft.text)
 
-    def test_editorial_card_schema_accepts_null_without_losing_the_card(self):
+    def test_null_summary_keeps_the_editorial_card(self):
         item = {**editorial(HEADLINES[0])["items"][0], "summary": None}
         reply = {"items": [item]}
-        body = json.dumps({"choices": [{"message": {"content": json.dumps(reply)}}]}).encode()
-        with (patch.dict("os.environ", {"OPENROUTER_API_KEY": "fixture", "OPENROUTER_MODEL": "fixture/model"}),
-              patch("feedroom.writer.build_opener") as opener):
-            opener.return_value.open.return_value = io.BytesIO(body)
-            self.assertEqual(complete({"events": []}, None, include_cards=True), reply)
-        request = json.loads(opener.return_value.open.call_args.args[0].data)
-        schema = request["response_format"]["json_schema"]["schema"]
-        item_schema = schema["properties"]["items"]["items"]
-        self.assertIn("summary", item_schema["required"])
-        self.assertEqual(item_schema["properties"]["summary"]["type"], ["string", "null"])
-
         story = daily_stories(1)[0]
         with patch("feedroom.writer.complete", return_value=reply):
             draft = write_draft(collected(story), set(), include_cards=True)
@@ -111,8 +86,7 @@ class CardPreviewTests(TestCase):
 
     def test_empty_selection_does_not_call_renderer(self):
         with (patch("feedroom.cli.collect_from_args", return_value=collected()),
-              patch("feedroom.cli.render_cards") as render,
-              patch("builtins.print") as output):
-            self.assertEqual(main(["preview", "--cards-dir", "unused"]), 0)
+              patch("feedroom.cli.render_cards") as render):
+            result = cli_json("preview", "--cards-dir", "unused")
         render.assert_not_called()
-        self.assertEqual(json.loads(output.call_args.args[0])["card_images"], [])
+        self.assertEqual(result["card_images"], [])

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Collect high-signal current and durable AI reading into deterministic JSON."""
 
-from __future__ import annotations
-
 import argparse
 import gzip
 import hashlib
@@ -14,11 +12,13 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Set
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from http.client import HTTPException
+from itertools import zip_longest
 from typing import Any
 
 from .http import NoRedirect, PublicHTTPSHandler, SameHostRedirect, require_https_url
@@ -85,6 +85,7 @@ GITHUB_RELEASES = (
     ("Hugging Face Transformers", "huggingface/transformers"),
     ("OpenAI Python", "openai/openai-python"),
 )
+COVERAGE_SOURCES = frozenset((DAIR_AI_PAPERS.name, TLDR_AI_FEED.name, "Hacker News"))
 
 
 class TextExtractor(HTMLParser):
@@ -99,9 +100,11 @@ class TextExtractor(HTMLParser):
         return " ".join(" ".join(self.parts).split())
 
 
-def clean_text(value: str | None) -> str:
+def clean_text(value: str | None, *, decode_entities: bool = True, close: bool = False) -> str:
     parser = TextExtractor()
-    parser.feed(html.unescape(value or ""))
+    parser.feed(html.unescape(value or "") if decode_entities else value or "")
+    if close:
+        parser.close()
     return parser.text()
 
 
@@ -122,7 +125,7 @@ def item_id(url: str, title: str) -> str:
 
 
 def title_id(title: str) -> str:
-    return hashlib.sha256(("title:" + " ".join(title.lower().split())).encode("utf-8")).hexdigest()[:20]
+    return item_id("", title)
 
 
 def parse_date(value: str | None) -> datetime | None:
@@ -170,22 +173,22 @@ def fetch(url: str, *, follow_redirects: bool = True) -> bytes:
 
 def text_at(element: ET.Element, names: tuple[str, ...]) -> str:
     for name in names:
-        found = element.find(name)
-        if found is not None and found.text:
-            return found.text.strip()
+        if text := element.findtext(name):
+            return text.strip()
     return ""
 
 
 def feed_entries(feed: Feed) -> list[dict[str, str]]:
     root = ET.fromstring(fetch(feed.url))
+    atom_ns = "{http://www.w3.org/2005/Atom}"
     entries: list[dict[str, str]] = []
-    for element in root.findall(".//item") + root.findall("{http://www.w3.org/2005/Atom}entry"):
-        atom = element.tag.endswith("entry")
-        title = text_at(element, ("title", "{http://www.w3.org/2005/Atom}title"))
-        if atom:
-            link = next((node.attrib.get("href", "") for node in element.findall("{http://www.w3.org/2005/Atom}link") if node.attrib.get("rel", "alternate") == "alternate"), "")
-            summary = text_at(element, ("{http://www.w3.org/2005/Atom}summary", "{http://www.w3.org/2005/Atom}content"))
-            published = text_at(element, ("{http://www.w3.org/2005/Atom}published", "{http://www.w3.org/2005/Atom}updated"))
+    for element in root.findall(".//item") + root.findall(f"{atom_ns}entry"):
+        is_atom = element.tag.endswith("entry")
+        title = text_at(element, ("title", f"{atom_ns}title"))
+        if is_atom:
+            link = next((node.attrib.get("href", "") for node in element.findall(f"{atom_ns}link") if node.attrib.get("rel", "alternate") == "alternate"), "")
+            summary = text_at(element, (f"{atom_ns}summary", f"{atom_ns}content"))
+            published = text_at(element, (f"{atom_ns}published", f"{atom_ns}updated"))
         else:
             link = text_at(element, ("link",))
             summary = text_at(element, ("description", "{http://purl.org/rss/1.0/modules/content/}encoded"))
@@ -226,9 +229,7 @@ def tldr_entries(cutoff: datetime, errors: list[dict[str, str]], as_of: datetime
         except Exception as error:
             errors.append({"source": TLDR_AI_FEED.name, "error": f"Issue dated {published.date()}: {error}"[:300]})
             continue
-        for article in articles:
-            article["published_at"] = issue["published_at"]
-            entries.append(article)
+        entries.extend({**article, "published_at": issue["published_at"]} for article in articles)
     return entries
 
 
@@ -311,7 +312,8 @@ def has_term(corpus: str, term: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(term)}s?(?![a-z0-9])", corpus) is not None
 
 
-def score_item(title: str, url: str, summary: str, source_weight: int, *, hn_points: int = 0, hn_comments: int = 0, github_release: bool = False) -> int | None:
+def score_item(title: str, url: str, summary: str, source_weight: int, *, hn_points: int = 0,
+               hn_comments: int = 0, github_release: bool = False, reading: bool = False) -> int | None:
     corpus = f"{title} {url} {summary[:SNIPPET_LENGTH]}".lower()
     scoped_hits = sum(has_term(corpus, term) for term in SCOPED_TERMS)
     if not scoped_hits:
@@ -323,34 +325,32 @@ def score_item(title: str, url: str, summary: str, source_weight: int, *, hn_poi
     release_signals = ("breaking", "security", "performance", "api", "model", "inference", "deprecat", "support")
     if github_release and re.search(r"\bv?\d+(?:\.\d+){1,4}\b", title, re.I) and not any(term in corpus for term in release_signals):
         score -= 4
+    if reading:
+        depth_hits = sum(has_term(corpus, term) for term in READING_TERMS)
+        if not depth_hits:
+            return None
+        score += min(depth_hits, 3)
     return score
 
 
 def score_reading_item(title: str, url: str, summary: str, source_weight: int) -> int | None:
-    score = score_item(title, url, summary, source_weight)
-    if score is None:
-        return None
-    corpus = f"{title} {url} {summary[:SNIPPET_LENGTH]}".lower()
-    depth_hits = sum(has_term(corpus, term) for term in READING_TERMS)
-    return score + min(depth_hits, 3) if depth_hits else None
+    return score_item(title, url, summary, source_weight, reading=True)
 
 
-def in_window(value: str, cutoff: datetime, as_of: datetime) -> bool:
-    published = parse_date(value)
-    if published is None or published > as_of:
-        return False
-    if value == published.date().isoformat():
-        return published.date() >= cutoff.date()
-    return published >= cutoff
-
-
-def in_calendar_window(value: str, start: datetime | None, as_of: datetime) -> bool:
+def in_window(value: str, cutoff: datetime | None, as_of: datetime, *, calendar: bool = False) -> bool:
     published = parse_date(value)
     if published is None:
         return False
-    if value == published.date().isoformat():
-        return published.date() <= as_of.date() and (start is None or start.date() <= published.date())
-    return published <= as_of and (start is None or start <= published)
+    date_only = value == published.date().isoformat()
+    # Weekly listings use the cutoff's local calendar date. Daily runs use the actual cutoff time.
+    in_time = published.date() <= as_of.date() if calendar and date_only else published <= as_of
+    if not in_time or cutoff is None:
+        return in_time
+    return published.date() >= cutoff.date() if date_only else published >= cutoff
+
+
+def in_calendar_window(value: str, start: datetime | None, as_of: datetime) -> bool:
+    return in_window(value, start, as_of, calendar=True)
 
 
 def matches_daily(item: dict[str, Any], keys: Set[str]) -> bool:
@@ -367,7 +367,7 @@ def candidate(source: str, title: str, url: str, published_at: str, summary: str
     published = parse_date(published_at)
     if not title or not is_article_url(url) or not published:
         return None
-    data: dict[str, Any] = {
+    return {
         "id": item_id(url, title),
         "title_id": title_id(title),
         "title": title,
@@ -376,9 +376,8 @@ def candidate(source: str, title: str, url: str, published_at: str, summary: str
         "published_at": published_at if published_at == published.date().isoformat() else published.isoformat().replace("+00:00", "Z"),
         "summary_or_snippet": summary[:SNIPPET_LENGTH],
         "score": score,
+        **extra,
     }
-    data.update(extra)
-    return data
 
 
 def hn_entries(cutoff: datetime, as_of: datetime | None = None) -> list[dict[str, Any]]:
@@ -425,49 +424,47 @@ def collect(
     errors: list[dict[str, str]] = []
     raw_candidates: list[dict[str, Any]] = []
 
-    def add_feed_entries(feed: Feed, entries: list[dict[str, str]]) -> None:
+    @contextmanager
+    def source_errors(source: str, exceptions=Exception):
+        try:
+            yield
+        except exceptions as error:
+            errors.append({"source": source, "error": str(error)[:300]})
+
+    def add_candidate(entry: dict, source: str, score: int | None, *, section: str = "latest", **extra) -> None:
+        if score is None:
+            return
+        if item := candidate(source, entry["title"], entry["url"], entry["published_at"], entry["summary"],
+                            score, section=section, **extra):
+            raw_candidates.append(item)
+
+    def add_feed_entries(feed: Feed, entries: list[dict]) -> None:
         for entry in entries:
-            if week_start is None and not in_window(entry["published_at"], cutoff, now):
-                continue
-            score = score_item(entry["title"], entry["url"], entry["summary"], feed.weight)
-            if score is not None:
-                item = candidate(feed.name, entry["title"], entry["url"], entry["published_at"], entry["summary"], score, section="latest")
-                if item:
-                    raw_candidates.append(item)
+            if week_start is not None or in_window(entry["published_at"], cutoff, now):
+                score = score_item(entry["title"], entry["url"], entry["summary"], feed.weight)
+                add_candidate(entry, feed.name, score)
 
     for feed in (() if reading_only else FEEDS):
-        try:
+        with source_errors(feed.name):
             add_feed_entries(feed, feed_entries(feed))
-        except Exception as error:  # One feed must not prevent the rest of the briefing.
-            errors.append({"source": feed.name, "error": str(error)[:300]})
 
     if include_aggregators and not reading_only:
-        try:
+        with source_errors(TLDR_AI_FEED.name):
             add_feed_entries(TLDR_AI_FEED, tldr_entries(cutoff, errors, now))
-        except Exception as error:
-            errors.append({"source": TLDR_AI_FEED.name, "error": str(error)[:300]})
-
-        try:
-            entries = hn_entries(cutoff, now)
-            for entry in entries:
-                score = score_item(entry["title"], entry["url"], entry["summary"], 1, hn_points=entry["points"], hn_comments=entry["comments"])
+        with source_errors("Hacker News"):
+            for entry in hn_entries(cutoff, now):
+                score = score_item(entry["title"], entry["url"], entry["summary"], 1,
+                                   hn_points=entry["points"], hn_comments=entry["comments"])
                 if score is not None and in_window(entry["published_at"], cutoff, now):
-                    item = candidate("Hacker News", entry["title"], entry["url"], entry["published_at"], entry["summary"], score, section="latest", points=entry["points"], comments=entry["comments"], discussion_url=entry["discussion_url"])
-                    if item:
-                        raw_candidates.append(item)
-        except Exception as error:
-            errors.append({"source": "Hacker News", "error": str(error)[:300]})
+                    add_candidate(entry, "Hacker News", score, points=entry["points"], comments=entry["comments"],
+                                  discussion_url=entry["discussion_url"])
 
     for name, repository in (() if reading_only else GITHUB_RELEASES):
-        try:
+        with source_errors(name):
             for entry in github_entries(name, repository):
                 score = score_item(entry["title"], entry["url"], entry["summary"], 4, github_release=True)
                 if score is not None and (week_start is not None or in_window(entry["published_at"], cutoff, now)):
-                    item = candidate(name, entry["title"], entry["url"], entry["published_at"], entry["summary"], score, section="latest", tags=["github-release"])
-                    if item:
-                        raw_candidates.append(item)
-        except Exception as error:
-            errors.append({"source": name, "error": str(error)[:300]})
+                    add_candidate(entry, name, score, tags=["github-release"])
 
     paper_start = reading_cutoff
     if week_start is not None:
@@ -475,15 +472,10 @@ def collect(
         paper_start = week_start - timedelta(days=7) if daily_keys else week_start
     raw_candidates.extend(paper_candidates(paper_start, now, errors, filter_dates=week_start is None))
     if include_aggregators:
-        try:
+        with source_errors(DAIR_AI_PAPERS.name, (OSError, ValueError)):
             for entry in dair_entries(reading_cutoff, now):
-                title, url, summary = entry["title"], entry["url"], entry["summary"]
-                score = score_reading_item(title, url, summary, DAIR_AI_PAPERS.weight) or 4
-                item = candidate(DAIR_AI_PAPERS.name, title, url, entry["published_at"], summary, score, section="reading")
-                if item:
-                    raw_candidates.append(item)
-        except (OSError, ValueError) as error:
-            errors.append({"source": DAIR_AI_PAPERS.name, "error": str(error)[:300]})
+                score = score_reading_item(entry["title"], entry["url"], entry["summary"], DAIR_AI_PAPERS.weight)
+                add_candidate(entry, DAIR_AI_PAPERS.name, score or 4, section="reading")
     listed_daily_links = set()
     if week_start is not None:
         listed_daily_links = {item["url"] for item in raw_candidates if matches_daily(item, daily_keys)}
@@ -493,33 +485,28 @@ def collect(
         return (not matches_daily(item, daily_keys), item["section"] != "latest",
                 -item.get("upvotes", 0), -item["score"], item["published_at"])
 
-    deduplicated: list[dict[str, Any]] = []
+    ordered, latest, popular, curated = [], [], [], []
     known_titles: set[str] = set()
     known_ids: set[str] = set()
     for item in sorted(raw_candidates, key=rank):
         if item["id"] in known_ids or item["title_id"] in known_titles:
             continue
-        if item["score"] < 4 and not matches_daily(item, daily_keys):
+        covered = matches_daily(item, daily_keys)
+        if item["score"] < 4 and not covered:
             continue
         known_titles.add(item["title_id"])
         known_ids.add(item["id"])
-        deduplicated.append(item)
-    daily = [item for item in deduplicated if matches_daily(item, daily_keys)]
-    other = [item for item in deduplicated if not matches_daily(item, daily_keys)]
-    latest = [item for item in other if item["section"] == "latest"]
-    eligible_reading = [
-        item for item in other
-        if item["section"] == "reading" and published_ids.isdisjoint((item["id"], item["title_id"]))
-    ]
-    curated = [item for item in eligible_reading if item["source"] == DAIR_AI_PAPERS.name]
-    popular = [item for item in eligible_reading if item["source"] != DAIR_AI_PAPERS.name]
+        if covered:
+            ordered.append(item)
+        elif item["section"] == "latest":
+            latest.append(item)
+        elif item["section"] == "reading" and published_ids.isdisjoint((item["id"], item["title_id"])):
+            papers = curated if item["source"] == DAIR_AI_PAPERS.name else popular
+            papers.append(item)
+
     reading = [*popular[:1], *curated[:1], *popular[1:], *curated[1:]][:8]
-    ordered = daily
-    for index in range(max(len(latest), len(reading))):
-        if index < len(latest):
-            ordered.append(latest[index])
-        if index < len(reading):
-            ordered.append(reading[index])
+    for pair in zip_longest(latest, reading):
+        ordered.extend(item for item in pair if item is not None)
     result = {"collected_at": now.isoformat().replace("+00:00", "Z"), "lookback_hours": lookback_hours,
               "reading_lookback_days": reading_lookback_days, "candidates": ordered[:max_items], "collection_errors": errors}
     if week_start is not None:

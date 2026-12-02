@@ -122,23 +122,18 @@ class Threads:
     def find_post(
         self, text: str, since: str, *, link_attachment: str | None = None, media_type: str | None = None,
     ) -> str:
-        path = f"{self.account_id}/threads"
-        fields = {"fields": "id,text", "since": since, "limit": "25"}
+        required = {"text": text}
         if link_attachment:
-            fields["fields"] += ",link_attachment_url"
+            required["link_attachment_url"] = link_attachment
         if media_type:
-            fields["fields"] += ",media_type"
-        return self._unique_match(path, fields, lambda post: post.get("text") == text
-                                  and (not link_attachment or post.get("link_attachment_url") == link_attachment)
-                                  and (not media_type or post.get("media_type") == media_type))
+            required["media_type"] = media_type
+        return self._unique_match(f"{self.account_id}/threads", required, since=since)
 
     def find_reply(self, post_id: str, text: str) -> str:
-        return self._unique_match(
-            f"{threads_id(post_id)}/replies", {"fields": "id,text", "limit": "25"},
-            lambda post: post.get("text") == text,
-        )
+        return self._unique_match(f"{threads_id(post_id)}/replies", {"text": text})
 
-    def _unique_match(self, path: str, fields: dict[str, str], predicate) -> str:
+    def _unique_match(self, path: str, required: dict[str, str], **filters: str) -> str:
+        fields = {"fields": ",".join(("id", *required)), **filters, "limit": "25"}
         seen_cursors = set()
         matches = set()
         for _ in range(MAX_POST_LOOKUP_PAGES):
@@ -146,14 +141,13 @@ class Threads:
             data = result.get("data")
             if not isinstance(data, list) or any(not isinstance(post, dict) for post in data):
                 raise ThreadsError("Threads API returned an invalid post list.")
-            matches.update(threads_id(post.get("id")) for post in data if predicate(post))
+            matches.update(threads_id(post.get("id")) for post in data
+                           if all(post.get(key) == value for key, value in required.items()))
 
             paging = result.get("paging")
             if paging is None:
                 break
-            if not isinstance(paging, dict):
-                raise ThreadsError("Threads API returned an invalid pagination response.")
-            cursors = paging.get("cursors", {})
+            cursors = paging.get("cursors", {}) if isinstance(paging, dict) else None
             if not isinstance(cursors, dict):
                 raise ThreadsError("Threads API returned an invalid pagination response.")
             after = cursors.get("after")

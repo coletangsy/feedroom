@@ -21,4 +21,4 @@ feedroom = "feedroom.cli:main"
 include = ["feedroom", "feedroom.prompts", "feedroom.card_assets"]
 
 [tool.setuptools.package-data]
-feedroom = ["prompts/*.md", "card_assets/*.html", "card_assets/*.css", "card_assets/*.png"]
+feedroom = ["prompts/*.md", "card_assets/*.html", "card_assets/*.css", "card_assets/*.webp"]
