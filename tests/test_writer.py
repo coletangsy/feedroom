@@ -1,11 +1,13 @@
 import io
 import json
+from functools import partial
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.robotparser import RobotFileParser
 
 from feedroom.collector import candidate, title_id
 from feedroom.evidence import ArticleReader, story_keys
+from feedroom.weekly_writer import _complete_weekly
 from feedroom.writer import EditorialError, complete, write_draft
 
 
@@ -46,7 +48,7 @@ class WriterTests(TestCase):
     def test_curated_paper_reaches_editorial_draft_and_card(self):
         paper = candidate("DAIR.AI Papers", "Evaluating agent memory", "https://arxiv.org/abs/2611.12346",
                           "2026-11-15", "A study of agent memory.", 7, section="reading")
-        reply = {"items": [{"event_id": "E1", "headline": "研究團隊評估代理記憶", "summary": None}]}
+        reply = {"items": [{"event_id": "E1", "headline": "研究團隊評估代理記憶", "summary": "研究對象係代理嘅記憶。"}]}
         with (
             patch.object(ArticleReader, "text", return_value=""),
             patch("feedroom.writer.complete", return_value=reply) as model,
@@ -65,21 +67,24 @@ class WriterTests(TestCase):
         valid = {"event_id": "E1", "headline": "研究團隊評估代理記憶", "summary": "研究團隊報告準確率有 72%。"}
         cases = (
             ("headline", "團隊喺 2026-11-15 發表研究", "selected event"),
-            ("summary", "團隊於 2026-11-15 發表研究。", "primary source"),
+            ("summary", "團隊於 2026-11-15 發表研究。", "unsupported_figures"),
         )
         for field, dated_text, feedback in cases:
             with (
                 self.subTest(field=field),
                 patch.object(ArticleReader, "text", return_value=""),
-                patch("feedroom.writer.complete", side_effect=[
+                patch("feedroom.writer.complete_json", side_effect=[
                     {"items": [{**valid, field: dated_text}]},
-                    {"items": [valid]},
+                    {"E1": valid["summary"]} if field == "summary" else {"items": [valid]},
                 ]) as model,
             ):
                 draft = write_draft(collected(paper), set(), include_cards=True)
 
                 self.assertEqual(model.call_count, 2)
-                self.assertIn(feedback, model.call_args.args[1])
+                if field == "summary":
+                    self.assertEqual(model.call_args.args[1]["cards"]["E1"]["reason"], feedback)
+                else:
+                    self.assertIn(feedback, model.call_args.args[2])
                 self.assertEqual(draft.cards[0].headline, valid["headline"])
                 self.assertEqual(draft.cards[0].summary, valid["summary"])
 
@@ -109,29 +114,41 @@ class WriterTests(TestCase):
 
     def test_uses_a_valid_card_summary_from_the_third_attempt(self):
         valid = {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 72%。"}
-        with patch("feedroom.writer.complete", side_effect=[
+        with patch("feedroom.writer.complete_json", side_effect=[
             {"items": [{**valid, "headline": "研究團隊指準確率有 95%"}]},
             {"items": [{**valid, "summary": "模型準確率有 95%。"}]},
-            {"items": [valid]},
+            {"E1": valid["summary"]},
         ]) as model:
             draft = write_draft(collected(ARTICLE), set(), include_cards=True)
 
         self.assertEqual(model.call_count, 3)
-        self.assertIn("selected event", model.call_args_list[1].args[1])
-        self.assertIn("E1", model.call_args_list[2].args[1])
+        self.assertIn("selected event", model.call_args_list[1].args[2])
+        self.assertEqual(set(model.call_args_list[2].args[1]["cards"]), {"E1"})
         self.assertEqual(draft.cards[0].summary, valid["summary"])
+
+    def test_third_full_draft_keeps_an_empty_card_without_an_extra_model_call(self):
+        final = {"items": [{**DRAFT["items"][0], "summary": None}]}
+        invalid = {"items": [{**final["items"][0], "headline": "研究團隊指準確率有 95%"}]}
+        with patch("feedroom.writer.complete_json", side_effect=[invalid, invalid, final]) as model:
+            draft = write_draft(collected(ARTICLE), set(), include_cards=True)
+        self.assertEqual([req.kwargs["schema_name"] for req in model.call_args_list], ["threads_post"] * 3)
+        self.assertEqual(draft.text, TEXT)
+        self.assertIsNone(draft.cards[0].summary)
+        self.assertEqual(draft.cards[0].summary_omission_reason, "model_returned_null")
 
     def test_omits_only_the_card_summary_that_still_has_unsupported_figures_after_three_attempts(self):
         reply = {"items": [
             {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 95%。"},
             {"event_id": "E2", "headline": "資料庫推出備份工具", "summary": "測試準確率有 95%。"},
         ]}
-        with patch("feedroom.writer.complete", return_value=reply) as model:
+        rejected = reply["items"][0]["summary"]
+        with patch("feedroom.writer.complete_json", side_effect=[reply, {"E1": rejected}, {"E1": rejected}]) as model:
             draft = write_draft(collected(ARTICLE, OTHER), set(), include_cards=True)
 
         self.assertEqual(model.call_count, 3)
-        self.assertIn("E1", model.call_args.args[1])
-        self.assertIn("null", model.call_args.args[1])
+        self.assertEqual(set(model.call_args.args[1]["cards"]), {"E1"})
+        self.assertEqual(model.call_args.args[1]["cards"]["E1"]["previous_summary"], rejected)
+        self.assertEqual(draft.cards[0].summary_omission_reason, "unsupported_figures")
         self.assertEqual(draft.text.splitlines()[1:], [
             "", "- 研究團隊發佈新模型", "- 資料庫推出備份工具",
         ])
@@ -194,6 +211,12 @@ class WriterTests(TestCase):
         self.assertEqual(model.call_count, 2)
         self.assertTrue(model.call_args.args[1])
 
+    def test_model_request_failure_is_reported_after_one_attempt(self):
+        with patch("feedroom.writer.complete", side_effect=EditorialError("Model unavailable")) as model:
+            with self.assertRaisesRegex(EditorialError, "^Model unavailable$"):
+                write_draft(collected(ARTICLE), set())
+        model.assert_called_once()
+
     def test_accepts_an_empty_selection_for_a_short_day(self):
         with patch("feedroom.writer.complete", return_value={"items": []}) as model:
             self.assertIsNone(write_draft(collected(ARTICLE), set()))
@@ -233,21 +256,37 @@ class WriterTests(TestCase):
         self.assertEqual(draft["source_url"], ARTICLE["url"])
         self.assertEqual(draft["source_urls"], [ARTICLE["url"]])
 
-    def test_openrouter_request_uses_packaged_prompt_and_strict_schema(self):
-        response = json.dumps({"choices": [{"message": {"content": json.dumps(DRAFT)}}]}).encode()
-        with (patch.dict("os.environ", {"OPENROUTER_API_KEY": "fixture", "OPENROUTER_MODEL": "fixture/model"}),
-              patch("feedroom.writer.build_opener") as opener):
-            opener.return_value.open.return_value = io.BytesIO(response)
-            self.assertEqual(complete({"events": []}, None), DRAFT)
-        request = opener.return_value.open.call_args.args[0]
-        self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
-        body = json.loads(request.data)
-        self.assertNotIn("max_tokens", body)
-        self.assertNotIn("max_completion_tokens", body)
-        schema = body["response_format"]["json_schema"]
-        self.assertTrue(schema["strict"])
-        self.assertEqual(set(schema["schema"]["required"]), {"items"})
-        items = schema["schema"]["properties"]["items"]
-        self.assertEqual(items["maxItems"], 6)
-        self.assertEqual(set(items["items"]["required"]), {"event_id", "headline"})
-        self.assertIn("香港粵語", body["messages"][0]["content"])
+    def test_openrouter_request_uses_each_editions_packaged_prompt_and_strict_schema(self):
+        headline = {"event_id": "string", "headline": "string"}
+        optional = ["string", "null"]
+        cards = partial(complete, include_cards=True)
+        cases = [
+            (complete, "threads_post", 6, headline, ["香港粵語"], DRAFT),
+            (cards, "threads_post", 6, {**headline, "summary": optional}, ["圖卡模式"],
+             {"items": [{**DRAFT["items"][0], "summary": None}]}),
+            (_complete_weekly, "weekly_threads_post", 3, {**headline, "summary": "string", "detail": optional},
+             ["每週", "一週回看", "帖文回覆"], {"items": []}),
+        ]
+        for writer, name, limit, fields, phrases, reply in cases:
+            with (self.subTest(schema=name, fields=list(fields)),
+                  patch.dict("os.environ", {"OPENROUTER_API_KEY": "fixture", "OPENROUTER_MODEL": "fixture/model"}),
+                  patch("feedroom.writer.build_opener") as opener):
+                response = {"choices": [{"message": {"content": json.dumps(reply)}}]}
+                opener.return_value.open.return_value = io.BytesIO(json.dumps(response).encode())
+                self.assertEqual(writer({"events": []}, None), reply)
+                request = opener.return_value.open.call_args.args[0]
+                self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
+                body = json.loads(request.data)
+                self.assertTrue({"max_tokens", "max_completion_tokens"}.isdisjoint(body))
+                schema = body["response_format"]["json_schema"]
+                self.assertTrue(schema["strict"])
+                self.assertEqual(schema["name"], name)
+                self.assertEqual(schema["schema"]["required"], ["items"])
+                items = schema["schema"]["properties"]["items"]
+                self.assertEqual(items["maxItems"], limit)
+                self.assertEqual(items["items"]["required"], list(fields))
+                self.assertEqual({k: v["type"] for k, v in items["items"]["properties"].items()}, fields)
+                prompt = body["messages"][0]["content"]
+                for phrase in phrases:
+                    self.assertIn(phrase, prompt)
+                self.assertNotIn("source_link_chars", prompt)

@@ -9,15 +9,9 @@
   box-sizing: border-box;
 }
 
-html,
 body {
-  width: 1080px;
-  height: 1350px;
   margin: 0;
   overflow: hidden;
-}
-
-body {
   color: var(--ink);
   background: var(--paper);
   font-family: var(--sans);
@@ -58,27 +52,27 @@ body {
   gap: 24px;
 }
 
+.brand-name,
+.edition-label {
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
 .brand-name {
   padding: 9px 18px;
   border-radius: 14px;
   background: var(--ink);
   color: var(--paper);
   font-size: 34px;
-  font-weight: 700;
   letter-spacing: -0.035em;
-  line-height: 1.15;
-  white-space: nowrap;
 }
 
 .edition-label {
   font-size: 42px;
-  font-weight: 700;
-  line-height: 1.15;
-  white-space: nowrap;
 }
 
 .metadata {
-  display: block;
   min-height: 45px;
   color: var(--quiet-ink);
   font-size: 38px;
@@ -92,8 +86,6 @@ body {
 }
 
 .metadata strong {
-  display: inline;
-  overflow-wrap: anywhere;
   color: var(--ink);
   font-weight: 600;
 }
@@ -139,7 +131,6 @@ body {
   max-width: 100%;
   margin: 0;
   overflow-wrap: anywhere;
-  word-break: normal;
 }
 
 .headline {
@@ -159,10 +150,4 @@ body {
   font-size: 50px;
   line-height: 1.53;
   text-wrap: pretty;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    scroll-behavior: auto !important;
-  }
 }

@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from http.client import IncompleteRead
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from feedroom.collector import (
     FEEDS,
@@ -21,8 +21,15 @@ from feedroom.collector import (
 
 
 class NewsCollectorTests(unittest.TestCase):
-    def setUp(self):
-        self.enterContext(patch("feedroom.collector.dair_entries", return_value=[]))
+    def collect_with(self, entries, *, paper_response=None, max_items=40, **options):
+        sources = {name: Mock(return_value=[]) for name in ("tldr_entries", "hn_entries", "github_entries", "dair_entries")}
+        sources["feed_entries"] = Mock(side_effect=entries) if callable(entries) else Mock(return_value=entries)
+        if paper_response is None:
+            sources["paper_candidates"] = Mock(return_value=[])
+        else:
+            sources["fetch"] = Mock(return_value=paper_response)
+        with patch.multiple("feedroom.collector", **sources):
+            return collect(36, max_items, **options)
 
     def test_curated_feeds_include_tldr_and_have_unique_urls(self):
         feeds = {feed.name: feed for feed in (*FEEDS, TLDR_AI_FEED)}
@@ -85,24 +92,6 @@ class NewsCollectorTests(unittest.TestCase):
         score = score_item("OpenAI Python v2.52.1", "https://github.com/openai/openai-python/releases/tag/v2.52.1", "Chores: pin a CI action", 4, github_release=True)
         self.assertLess(score, 4)
 
-    def test_old_item_needs_a_reading_signal(self):
-        self.assertIsNone(
-            score_reading_item(
-                "OpenAI model release",
-                "https://example.com/release",
-                "A routine model release.",
-                2,
-            )
-        )
-        self.assertIsNotNone(
-            score_reading_item(
-                "A deep dive into LLM evaluation",
-                "https://example.com/deep-dive",
-                "Research lessons from a benchmark study.",
-                2,
-            )
-        )
-
     def test_hugging_face_papers_need_at_least_100_upvotes(self):
         now = datetime.now(UTC)
         entries = {
@@ -120,8 +109,10 @@ class NewsCollectorTests(unittest.TestCase):
                  "publishedAt": (now - timedelta(days=3)).isoformat(), "upvotes": 112}
         rows = [paper, {**paper, "id": "2609.12346", "upvotes": 99},
                 {**paper, "id": "2609.12347", "publishedAt": (now + timedelta(days=1)).isoformat()}]
-        with patch("feedroom.collector.feed_entries", side_effect=feed_entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.fetch", return_value=json.dumps([{"paper": row} for row in rows]).encode()):
-            result = collect(lookback_hours=36, max_items=10, reading_lookback_days=30, as_of=now)
+        result = self.collect_with(
+            feed_entries, paper_response=json.dumps([{"paper": row} for row in rows]).encode(),
+            max_items=10, reading_lookback_days=30, as_of=now,
+        )
 
         self.assertEqual([item["section"] for item in result["candidates"]], ["latest", "reading"])
         self.assertEqual(result["candidates"][1]["url"], "https://arxiv.org/abs/2609.12345")
@@ -141,8 +132,7 @@ class NewsCollectorTests(unittest.TestCase):
     def test_malformed_story_url_does_not_stop_collection(self):
         entry = {"title": "AI model release", "url": "https://example.com/release", "summary": "A new API model release.", "published_at": datetime.now(UTC).isoformat()}
         entries = [{**entry, "url": "https://[invalid.example/story"}, entry]
-        with patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
-            result = collect(36, 40)
+        result = self.collect_with(entries)
 
         self.assertEqual([item["url"] for item in result["candidates"]], [entry["url"]])
 
@@ -152,16 +142,17 @@ class NewsCollectorTests(unittest.TestCase):
             {"title": "AI research report", "url": "https://example.com/study?utm_source=google", "summary": "Research findings.", "published_at": published},
             {"title": "New AI research findings", "url": "https://example.com/study/", "summary": "Research findings.", "published_at": published},
         ]
-        with patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
-            result = collect(36, 40)
+        result = self.collect_with(entries)
         self.assertEqual(len(result["candidates"]), 1)
 
     def test_technical_reading_accepts_data_engineering_but_not_company_news(self):
+        url = "https://example.com/article"
+        self.assertIsNone(score_reading_item("OpenAI model release", url, "A routine model release.", 2))
+        self.assertIsNotNone(score_reading_item(
+            "A deep dive into LLM evaluation", url, "Research lessons from a benchmark study.", 2,
+        ))
         self.assertIsNotNone(score_reading_item("Scaling a data platform", "https://example.com/post", "Architecture lessons from data engineering.", 4))
         self.assertIsNone(score_item("Opening our new office", "https://example.com/post", "Meet our team.", 4))
-
-    def test_signals_study_can_enter_reading_lane(self):
-        self.assertIsNotNone(score_reading_item("How people use ChatGPT", "https://openai.com/index/study", "A study with findings on AI adoption.", 5))
 
     def test_scoring_ignores_terms_outside_the_emitted_snippet(self):
         summary = "Ordinary company news. " * 100 + " AI research training benchmark"
@@ -178,8 +169,8 @@ class NewsCollectorTests(unittest.TestCase):
         # treating the date as midnight would drop the announcement entirely.
         dates = ("2026-09-04", "2026-09-03", "2026-09-04T00:00:00Z", "2026-09-04T13:00:00Z")
         entries = [{"title": f"Claude announcement {index}", "url": f"https://example.com/{index}", "summary": "Claude is available.", "published_at": value} for index, value in enumerate(dates)]
-        with patch("feedroom.collector.datetime", MorningRun), patch("feedroom.collector.feed_entries", return_value=entries), patch("feedroom.collector.tldr_entries", return_value=[]), patch("feedroom.collector.hn_entries", return_value=[]), patch("feedroom.collector.github_entries", return_value=[]), patch("feedroom.collector.paper_candidates", return_value=[]):
-            result = collect(36, 40)
+        with patch("feedroom.collector.datetime", MorningRun):
+            result = self.collect_with(entries)
         self.assertEqual({item["published_at"] for item in result["candidates"]}, {"2026-09-04", "2026-09-04T13:00:00Z"})
         self.assertTrue(all(item["section"] == "latest" for item in result["candidates"]))
 

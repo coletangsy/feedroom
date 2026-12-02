@@ -15,3 +15,8 @@ node_modules/
 build/
 dist/
 *.egg-info/
+
+# Local pipeline report and generation receipts
+/.archify/
+/docs/report.html
+/docs/report.*.json

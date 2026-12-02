@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [v00006] - 2026-12-02
+
+### Changed
+
+- Ignore the local Archify workspace, generated pipeline report and its JSON receipts in Git.
+- Daily headlines focus on a concrete fact and its scope. Cards trim repeated wording while preserving new details. Afternoon paper summaries identify who did what and give the conditions and comparator for reported results.
+- Share candidate collection, editorial checks and confirmed Threads post recording across the existing digest workflows.
+- Load the card template once per batch and package its 135 × 135 logo as a 4,992-byte WebP. The original artwork is in `v00005:feedroom/card_assets/untitledagent-ivory-1200.png`.
+
+### Fixed
+
+- Retry missing daily card summaries using each original headline and primary source within the three-call draft budget. Save the reason on any card that still has no summary.
+- Open afternoon paper preview history read-only. A first preview can select a paper without creating the SQLite journal or its directory.
+
 ## [v00005] - 2026-11-30
 
 ### Changed
