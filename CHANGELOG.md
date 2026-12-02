@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v00006] - 2026-12-02
+
 ### Changed
 
 - Daily headlines focus on a concrete fact and its scope. Cards trim repeated wording while preserving new details. Afternoon paper summaries identify who did what and give the conditions and comparator for reported results.
