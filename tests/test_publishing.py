@@ -224,7 +224,12 @@ class PublishingTests(unittest.TestCase):
         with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))):
             with self.assertRaisesRegex(ThreadsError, "Second image unavailable"):
                 self._deliver(collect, write=write, media=media)
-            self.assertEqual(self.journal.read()[0][DAY]["card_children"], ["54"])
+            saved, revision = self.journal.read()
+            self.assertEqual(saved[DAY]["card_children"], ["54"])
+            # Resume a carousel saved by the previous release.
+            for card in saved[DAY]["cards"]:
+                del card["summary_omission_reason"]
+            self.assertTrue(self.journal.write(saved, revision))
             self.threads.publish.assert_not_called()
             published = self._deliver(collect, write=write, media=media)
 

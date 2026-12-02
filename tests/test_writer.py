@@ -126,6 +126,16 @@ class WriterTests(TestCase):
         self.assertEqual(set(model.call_args_list[2].args[1]["cards"]), {"E1"})
         self.assertEqual(draft.cards[0].summary, valid["summary"])
 
+    def test_third_full_draft_keeps_an_empty_card_without_an_extra_model_call(self):
+        final = {"items": [{**DRAFT["items"][0], "summary": None}]}
+        invalid = {"items": [{**final["items"][0], "headline": "研究團隊指準確率有 95%"}]}
+        with patch("feedroom.writer.complete_json", side_effect=[invalid, invalid, final]) as model:
+            draft = write_draft(collected(ARTICLE), set(), include_cards=True)
+        self.assertEqual([req.kwargs["schema_name"] for req in model.call_args_list], ["threads_post"] * 3)
+        self.assertEqual(draft.text, TEXT)
+        self.assertIsNone(draft.cards[0].summary)
+        self.assertEqual(draft.cards[0].summary_omission_reason, "model_returned_null")
+
     def test_omits_only_the_card_summary_that_still_has_unsupported_figures_after_three_attempts(self):
         reply = {"items": [
             {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 95%。"},
