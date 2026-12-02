@@ -48,7 +48,7 @@ class WriterTests(TestCase):
     def test_curated_paper_reaches_editorial_draft_and_card(self):
         paper = candidate("DAIR.AI Papers", "Evaluating agent memory", "https://arxiv.org/abs/2611.12346",
                           "2026-11-15", "A study of agent memory.", 7, section="reading")
-        reply = {"items": [{"event_id": "E1", "headline": "研究團隊評估代理記憶", "summary": None}]}
+        reply = {"items": [{"event_id": "E1", "headline": "研究團隊評估代理記憶", "summary": "研究對象係代理嘅記憶。"}]}
         with (
             patch.object(ArticleReader, "text", return_value=""),
             patch("feedroom.writer.complete", return_value=reply) as model,
@@ -67,21 +67,24 @@ class WriterTests(TestCase):
         valid = {"event_id": "E1", "headline": "研究團隊評估代理記憶", "summary": "研究團隊報告準確率有 72%。"}
         cases = (
             ("headline", "團隊喺 2026-11-15 發表研究", "selected event"),
-            ("summary", "團隊於 2026-11-15 發表研究。", "primary source"),
+            ("summary", "團隊於 2026-11-15 發表研究。", "unsupported_figures"),
         )
         for field, dated_text, feedback in cases:
             with (
                 self.subTest(field=field),
                 patch.object(ArticleReader, "text", return_value=""),
-                patch("feedroom.writer.complete", side_effect=[
+                patch("feedroom.writer.complete_json", side_effect=[
                     {"items": [{**valid, field: dated_text}]},
-                    {"items": [valid]},
+                    {"E1": valid["summary"]} if field == "summary" else {"items": [valid]},
                 ]) as model,
             ):
                 draft = write_draft(collected(paper), set(), include_cards=True)
 
                 self.assertEqual(model.call_count, 2)
-                self.assertIn(feedback, model.call_args.args[1])
+                if field == "summary":
+                    self.assertEqual(model.call_args.args[1]["cards"]["E1"]["reason"], feedback)
+                else:
+                    self.assertIn(feedback, model.call_args.args[2])
                 self.assertEqual(draft.cards[0].headline, valid["headline"])
                 self.assertEqual(draft.cards[0].summary, valid["summary"])
 
@@ -111,16 +114,16 @@ class WriterTests(TestCase):
 
     def test_uses_a_valid_card_summary_from_the_third_attempt(self):
         valid = {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 72%。"}
-        with patch("feedroom.writer.complete", side_effect=[
+        with patch("feedroom.writer.complete_json", side_effect=[
             {"items": [{**valid, "headline": "研究團隊指準確率有 95%"}]},
             {"items": [{**valid, "summary": "模型準確率有 95%。"}]},
-            {"items": [valid]},
+            {"E1": valid["summary"]},
         ]) as model:
             draft = write_draft(collected(ARTICLE), set(), include_cards=True)
 
         self.assertEqual(model.call_count, 3)
-        self.assertIn("selected event", model.call_args_list[1].args[1])
-        self.assertIn("E1", model.call_args_list[2].args[1])
+        self.assertIn("selected event", model.call_args_list[1].args[2])
+        self.assertEqual(set(model.call_args_list[2].args[1]["cards"]), {"E1"})
         self.assertEqual(draft.cards[0].summary, valid["summary"])
 
     def test_omits_only_the_card_summary_that_still_has_unsupported_figures_after_three_attempts(self):
@@ -128,12 +131,14 @@ class WriterTests(TestCase):
             {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 95%。"},
             {"event_id": "E2", "headline": "資料庫推出備份工具", "summary": "測試準確率有 95%。"},
         ]}
-        with patch("feedroom.writer.complete", return_value=reply) as model:
+        rejected = reply["items"][0]["summary"]
+        with patch("feedroom.writer.complete_json", side_effect=[reply, {"E1": rejected}, {"E1": rejected}]) as model:
             draft = write_draft(collected(ARTICLE, OTHER), set(), include_cards=True)
 
         self.assertEqual(model.call_count, 3)
-        self.assertIn("E1", model.call_args.args[1])
-        self.assertIn("null", model.call_args.args[1])
+        self.assertEqual(set(model.call_args.args[1]["cards"]), {"E1"})
+        self.assertEqual(model.call_args.args[1]["cards"]["E1"]["previous_summary"], rejected)
+        self.assertEqual(draft.cards[0].summary_omission_reason, "unsupported_figures")
         self.assertEqual(draft.text.splitlines()[1:], [
             "", "- 研究團隊發佈新模型", "- 資料庫推出備份工具",
         ])

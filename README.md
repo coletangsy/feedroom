@@ -107,7 +107,7 @@ python -m playwright install --only-shell chromium
 feedroom preview --candidates tests/fixtures/card_candidates.json --cards-dir build/cards-fixture
 ```
 
-來源模式摘錄來源摘要的首一至兩句完整句子。加上 `--editorial` 可用 OpenRouter 撰寫有來源支持的粵語標題及一至兩句圖卡摘要。每則編輯標題保留開頭的主要消息，最多 40 字元，補充細節放在圖卡摘要。可用細節不足時會省略摘要，並為已選的標題保留一張卡。
+來源模式摘錄來源摘要的首一至兩句完整句子。加上 `--editorial` 可用 OpenRouter 撰寫有來源支持的粵語標題及一至兩句圖卡摘要。每則編輯標題保留開頭的主要消息，最多 40 字元，補充細節放在圖卡摘要。如圖卡欠摘要或摘要的數字缺乏來源支持，程式會用餘下的寫稿機會，按該卡原有標題和主要來源補寫。整份日更最多呼叫模型三次。最終仍欠摘要的卡會保留標題，發佈紀錄會記下原因。
 
 Docker 的 `cards` target 隨附 Chromium 和 Noto CJK 字型。以下使用同一份五則消息的 fixture，並將圖檔寫入本機 `build/`。 [Playwright Docker 文件](https://playwright.dev/python/docs/docker)
 

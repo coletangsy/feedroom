@@ -6,7 +6,7 @@ from unittest.mock import patch
 from cli_support import cli_json
 from feedroom.briefing import select_draft
 from feedroom.cli import main
-from feedroom.writer import write_draft
+from feedroom.writer import EditorialError, write_draft
 from test_writer import HEADLINES, collected, daily_stories, editorial
 
 
@@ -57,23 +57,31 @@ class CardPreviewTests(TestCase):
         valid_item = {**editorial(HEADLINES[0])["items"][0], "summary": "模型準確率有 72%。"}
         for wrong in ("準確率有 95%。", "第一句。第二句。第三句。"):
             with (self.subTest(summary=wrong),
-                  patch("feedroom.writer.complete", side_effect=[
-                      {"items": [{**valid_item, "summary": wrong}]}, {"items": [valid_item]},
+                  patch("feedroom.writer.complete_json", side_effect=[
+                      {"items": [{**valid_item, "summary": wrong}]},
+                      {"E1": valid_item["summary"]} if "95%" in wrong else {"items": [valid_item]},
                   ]) as model):
                 draft = write_draft(collected(*stories), set(), include_cards=True)
                 self.assertEqual(model.call_count, 2)
                 self.assertEqual(draft.cards[0].summary, valid_item["summary"])
                 self.assertNotIn("72%", draft.text)
 
-    def test_null_summary_keeps_the_editorial_card(self):
-        item = {**editorial(HEADLINES[0])["items"][0], "summary": None}
-        reply = {"items": [item]}
+    def test_failed_targeted_repairs_leave_the_reason_on_the_card(self):
         story = daily_stories(1)[0]
-        with patch("feedroom.writer.complete", return_value=reply):
-            draft = write_draft(collected(story), set(), include_cards=True)
-        self.assertEqual(len(draft.cards), 1)
-        self.assertIsNone(draft.cards[0].summary)
-        self.assertEqual(draft.cards[0].source_date, "2026-11-19")
+        initial = {"items": [{**editorial(HEADLINES[0])["items"][0], "summary": None}]}
+        for repair, reason in (
+            ({"E1": None}, "model_returned_null"), ({"E9": "其他事件。"}, "invalid_repair_response"),
+            ({"E1": "第一句。第二句。第三句。"}, "invalid_summary"),
+            (EditorialError("Model unavailable"), "repair_unavailable"),
+        ):
+            with self.subTest(reason=reason), patch("feedroom.writer.complete_json",
+                                                  side_effect=[initial, repair, repair]) as model:
+                draft = write_draft(collected(story), set(), include_cards=True)
+                self.assertEqual(model.call_count, 2 if reason == "repair_unavailable" else 3)
+                self.assertEqual(len(draft.cards), 1)
+                self.assertIsNone(draft.cards[0].summary)
+                self.assertEqual(draft.cards[0].summary_omission_reason, reason)
+                self.assertEqual(draft.cards[0].source_date, "2026-11-19")
 
     def test_existing_output_stops_before_reading_sources_or_calling_editor(self):
         with (TemporaryDirectory() as output,

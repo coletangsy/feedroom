@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Retry missing daily card summaries using each original headline and primary source within the three-call draft budget. Save the reason on any card that still has no summary.
 - Open afternoon paper preview history read-only. A first preview can select a paper without creating the SQLite journal or its directory.
 
 ## [v00005] - 2026-11-30
