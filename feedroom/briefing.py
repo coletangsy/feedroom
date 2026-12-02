@@ -33,6 +33,7 @@ class SelectedStory:
     headline: str
     group: list[dict[str, Any]]
     summary: str | None = None
+    summary_omission_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class Card:
     source_name: str
     source_date: str | None
     source_url: str
+    summary_omission_reason: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -66,11 +68,13 @@ def source_summary(snippet: str) -> str | None:
     return snippet[:usable[-1]] if usable else None
 
 
-def build_card(headline: str, article: dict[str, Any], summary: str | None) -> Card:
+def build_card(headline: str, article: dict[str, Any], summary: str | None,
+               summary_omission_reason: str | None = None) -> Card:
     # Newsletter and aggregator dates describe the coverage, not the linked article.
     source = article["source"]
     published = None if source in COVERAGE_SOURCES else parse_date(article.get("published_at"))
-    return Card(headline, summary, source, published.date().isoformat() if published else None, article["url"])
+    return Card(headline, summary, source, published.date().isoformat() if published else None, article["url"],
+                summary_omission_reason)
 
 
 def preview_day(collected_at: str | None) -> str:
@@ -103,7 +107,8 @@ def build_draft(
     if text is None:
         return None
     sources = [(story.group[0], story.group) for story in selected]
-    cards = tuple(build_card(story.headline, story.group[0], story.summary) for story in selected) if include_cards else ()
+    cards = tuple(build_card(story.headline, story.group[0], story.summary, story.summary_omission_reason)
+                  for story in selected) if include_cards else ()
     return assemble_draft(text, sources, title_id(sources[0][0]["title"]), cards, made_with_ai=made_with_ai)
 
 

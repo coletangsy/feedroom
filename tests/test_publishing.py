@@ -224,7 +224,12 @@ class PublishingTests(unittest.TestCase):
         with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))):
             with self.assertRaisesRegex(ThreadsError, "Second image unavailable"):
                 self._deliver(collect, write=write, media=media)
-            self.assertEqual(self.journal.read()[0][DAY]["card_children"], ["54"])
+            saved, revision = self.journal.read()
+            self.assertEqual(saved[DAY]["card_children"], ["54"])
+            # Resume a carousel saved by the previous release.
+            for card in saved[DAY]["cards"]:
+                del card["summary_omission_reason"]
+            self.assertTrue(self.journal.write(saved, revision))
             self.threads.publish.assert_not_called()
             published = self._deliver(collect, write=write, media=media)
 
@@ -236,19 +241,53 @@ class PublishingTests(unittest.TestCase):
         self.threads.publish.assert_called_once_with("22")
 
     def test_cli_card_publish_uses_the_separate_media_store_and_writes_card_drafts(self):
+        stories = [story(name, f"https://example.com/{i}", detail) for i, (name, detail) in enumerate((
+            ("甲團隊公開工具", "工具支援離線運作。"), ("乙團隊推出服務", "用戶可以自行託管。"),
+            ("丙團隊發表研究", "研究比較兩種方法。"),
+        ))]
+        initial = {"items": [
+            {"event_id": "E3", "headline": stories[2]["title"], "summary": None},
+            {"event_id": "E2", "headline": stories[1]["title"], "summary": "用戶可以自行託管。"},
+            {"event_id": "E1", "headline": stories[0]["title"], "summary": None},
+        ]}
         media = Mock()
+        media.upload.return_value = ("url-1", "url-2", "url-3")
+        self.threads.create_image.side_effect = ("51", "52", "53")
+        self.threads.create_carousel.return_value = "22"
         with (
             patch.dict("os.environ", {"THREADS_ACCESS_TOKEN": "synthetic", "THREADS_ACCOUNT_ID": "11"}, clear=True),
             patch("feedroom.cli.Threads", return_value=self.threads),
             patch("feedroom.cli.open_journal", return_value=self.journal),
             patch("feedroom.cli.open_media", return_value=media),
-            patch("feedroom.cli.write_draft", side_effect=select_draft),
-            patch("feedroom.cli.deliver", return_value={"status": "no_story"}) as run,
+            patch("feedroom.cli.collect_daily", return_value=result(*stories)),
+            patch("feedroom.publishing.render_cards", return_value=("01.png", "02.png", "03.png")) as render,
+            patch("feedroom.writer.complete_json", side_effect=[
+                initial, {"E1": "工具支援離線運作。", "E3": None}, {"E3": None},
+            ]) as model,
         ):
-            cli_json("publish", "--with-cards")
-            draft = run.call_args.kwargs["write"](result(story("模型動態")), set(), day=DAY)
-        self.assertIs(run.call_args.kwargs["media"], media)
-        self.assertEqual(draft.cards[0].headline, "模型動態")
+            outcome = cli_json("publish", "--with-cards")
+
+        self.assertEqual(outcome["status"], "published")
+        day = outcome["day"]
+        media.upload.assert_called_once_with(day, render.return_value)
+        requests = model.call_args_list
+        self.assertEqual([req.kwargs["schema_name"] for req in requests],
+                         ["threads_post", "daily_card_summaries", "daily_card_summaries"])
+        for req, expected in zip(requests[1:], [{"E1", "E3"}, {"E3"}], strict=True):
+            self.assertEqual(set(req.args[1]["cards"]), expected)
+            self.assertEqual(set(req.kwargs["schema"]["required"]), expected)
+        self.assertEqual(requests[1].args[1]["cards"]["E1"]["source"]["snippet"], stories[0]["summary_or_snippet"])
+        cards = self.journal.read()[0][day]["cards"]
+        self.assertEqual([card["summary_omission_reason"] for card in cards], ["model_returned_null", None, None])
+        self.assertEqual([card["source_url"] for card in cards], [item["url"] for item in reversed(stories)])
+        self.assertEqual([card.summary for card in render.call_args.args[0]],
+                         [None, "用戶可以自行託管。", "工具支援離線運作。"])
+        self.assertEqual([req.kwargs["alt_text"] for req in self.threads.create_image.call_args_list], [
+            "丙團隊發表研究\nSource", "乙團隊推出服務\n用戶可以自行託管。\nSource", "甲團隊公開工具\n工具支援離線運作。\nSource",
+        ])
+        self.threads.create_carousel.assert_called_once_with(
+            f"{day} | 每日 AI 摘要\n\n- 丙團隊發表研究\n- 乙團隊推出服務\n- 甲團隊公開工具", ("51", "52", "53"), topic_tag="AI Threads",
+        )
 
     def test_retry_checks_a_container_that_was_still_processing(self):
         collect = Mock(return_value=result(story()))

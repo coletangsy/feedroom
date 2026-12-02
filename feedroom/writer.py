@@ -4,12 +4,13 @@ import json
 import os
 import re
 import unicodedata
+from dataclasses import replace
 from importlib.resources import files
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
 from .briefing import (
-    MAX_CARD_SUMMARY, MAX_HEADLINES, SENTENCE_END, Draft, SelectedStory, build_draft, preview_day,
+    MAX_CARD_SUMMARY, MAX_HEADLINES, SENTENCE_END, CardDraft, Draft, SelectedStory, build_draft, preview_day,
 )
 from .collector import DAILY_PAPERS, DAIR_AI_PAPERS
 from .evidence import ArticleReader, group_stories, source_evidence, story_keys
@@ -161,10 +162,15 @@ def validate_summary(value: str | None, source: dict, headline: str) -> str | No
     return summary
 
 
-def validate(
-    reply: dict, groups: dict, evidence: dict, day: str, *, include_cards: bool = False,
-    omit_unsupported_summaries: bool = False,
-) -> Draft | None:
+def card_summary(value: str | None, source: dict, headline: str) -> tuple[str | None, str | None]:
+    try:
+        summary = validate_summary(value, source, headline)
+    except _UnsupportedSummaryFigures:
+        return None, "unsupported_figures"
+    return summary, "model_returned_null" if summary is None else None
+
+
+def validate(reply: dict, groups: dict, evidence: dict, day: str, *, include_cards: bool = False) -> Draft | None:
     items = validate_items(reply, MAX_HEADLINES)
     if not items:
         return None
@@ -184,20 +190,52 @@ def validate(
             raise EditorialError("Select each event only once.")
         headline = item["headline"].strip()
         validate_headline(headline, evidence_numbers(evidence[event]))
-        summary = None
-        if include_cards:
-            try:
-                summary = validate_summary(item["summary"], evidence[event][0], headline)
-            except _UnsupportedSummaryFigures as error:
-                if not omit_unsupported_summaries:
-                    raise EditorialError(f"{event}: {error} Return null if the summary cannot be grounded.") from None
-        selected.append(SelectedStory(headline, group, summary))
+        summary, reason = card_summary(item["summary"], evidence[event][0], headline) if include_cards else (None, None)
+        selected.append(SelectedStory(headline, group, summary, reason))
         selected_keys.update(keys)
 
     draft = build_draft(selected, day, made_with_ai=True, include_cards=include_cards)
     if draft is None:
         raise EditorialError("Shorten the headlines to fit together within the Threads limit of 500 characters.")
     return draft
+
+
+def repair_card_summaries(draft: CardDraft, items: list[dict], evidence: dict, attempts: int) -> CardDraft:
+    cards = {item["event_id"]: card for item, card in zip(items, draft.cards, strict=True)}
+    previous = {item["event_id"]: item["summary"] for item in items}
+    feedback = None
+    for _ in range(attempts):
+        pending = {event: card for event, card in cards.items() if card.summary is None}
+        if not pending:
+            break
+        payload = {"cards": {event: {
+            "headline": card.headline, "source": evidence[event][0],
+            "previous_summary": previous[event], "reason": card.summary_omission_reason,
+        } for event, card in pending.items()}}
+        schema = object_schema(**{event: {"type": ["string", "null"]} for event in pending})
+        try:
+            reply = complete_json(read_prompt("card-repair") + "\n" + read_prompt("cards"), payload, feedback,
+                                  schema_name="daily_card_summaries", schema=schema)
+        except EditorialError:
+            for event, card in pending.items():
+                cards[event] = replace(card, summary_omission_reason="repair_unavailable")
+            break
+        if not isinstance(reply, dict) or reply.keys() != pending.keys():
+            for event, card in pending.items():
+                cards[event] = replace(card, summary_omission_reason="invalid_repair_response")
+            feedback = "Return exactly the requested event IDs."
+            continue
+        previous = reply
+        errors = []
+        for event, card in pending.items():
+            try:
+                summary, reason = card_summary(reply[event], evidence[event][0], card.headline)
+            except EditorialError as error:
+                summary, reason = None, "invalid_summary"
+                errors.append(f"{event}: {error}")
+            cards[event] = replace(card, summary=summary, summary_omission_reason=reason)
+        feedback = " ".join(errors) or None
+    return replace(draft, cards=tuple(cards.values()))
 
 
 def write_draft(
@@ -232,12 +270,15 @@ def write_draft(
         {"event_id": event, "lane": groups[event][0]["section"], "sources": sources}
         for event, sources in evidence.items()
     ]}
-    return retry_validation(
-        lambda feedback: complete(payload, feedback, include_cards=include_cards),
-        lambda reply, final: validate(
-            reply, groups, evidence, day, include_cards=include_cards,
-            omit_unsupported_summaries=final,
-        ),
-        attempts=3,
-        failure="Draft failed validation.",
-    )
+    feedback = None
+    for remaining in (2, 1, 0):
+        reply = complete(payload, feedback, include_cards=include_cards)
+        try:
+            draft = validate(reply, groups, evidence, day, include_cards=include_cards)
+        except EditorialError as error:
+            feedback = str(error)
+            continue
+        if isinstance(draft, CardDraft):
+            return repair_card_summaries(draft, reply["items"], evidence, remaining)
+        return draft
+    raise EditorialError(f"Draft failed validation. {feedback}")
