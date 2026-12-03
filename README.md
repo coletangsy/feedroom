@@ -7,8 +7,8 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 | 帖文 | 香港時間 | 讀者會看到甚麼 |
 | --- | --- | --- |
 | [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
-| [今日讀一篇](#今日讀一篇) | 星期一至六 15:00 | 一篇 arXiv 論文同兩行文字；原文連結在回覆 |
-| [一週回看](#一週回看) | 週日 18:00（待啟用） | 最多三則本週重點，每則一至兩張圖卡；原文連結在回覆 |
+| [今日讀一篇](#今日讀一篇) | 每週四 15:00 | 一篇 arXiv 論文同兩行文字；原文連結在回覆 |
+| [一週回看](#一週回看) | 週日 18:00 | 最多三則本週重點，每則一至兩張圖卡；原文連結在回覆 |
 
 ### 每日 AI 摘要
 
@@ -77,7 +77,7 @@ https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-too
 
 ![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、週報、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
 
-本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。 [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
+本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。圖中標示的是 v00004 發版時的排程，現行時間見上表。 [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
 
 ## 本機 Docker
 
@@ -133,7 +133,7 @@ feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
   --daily-journal state/threads.sqlite3 --cards-dir build/weekly-2026-11-22
 ```
 
-週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。預定時段及預設截稿均為週日 18:00 HKT。現行 Mac 排程已備妥週報設定，待下午論文摘要驗收後啟用。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。若根帖文已刊出而原文連結回覆未完成，會先補上回覆，不會再發一次根帖文。空週會跳過。
+週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。Mac 排程及預設截稿均為週日 18:00 HKT。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。若根帖文已刊出而原文連結回覆未完成，會先補上回覆，不會再發一次根帖文。空週會跳過。
 
 ### 用 R2 發佈圖卡
 
@@ -178,25 +178,25 @@ docker compose --env-file .env build feedroom
 docker compose --env-file .env run --rm feedroom paper-preview
 ```
 
-Mac 星期一至六 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publish`，與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。
+Mac 每週四 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publish`，與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。
 
 ### 主機排程與發佈紀錄
 
 現行 Mac 以香港時間運行 LaunchAgent。主機須保持開機，Docker Desktop 須已啟動。各任務在 `desktop-linux` context 使用同一個 `feedroom` Compose project、`cards` profile 和 `.env`。輸出及錯誤紀錄在 `~/Library/Logs/Feedroom/`。
 
-| 香港時間 | Compose 服務及指令 | 截至 v00003 的 Mac 排程 |
+| 香港時間 | Compose 服務及指令 | Mac LaunchAgent |
 | --- | --- | --- |
 | 每日 09:30 | `feedroom-cards publish --with-cards` | `local.feedroom.publish` 已載入 |
-| 星期一至六 15:00 | `feedroom-cards paper-publish` | `local.feedroom.paper` 已載入 |
-| 週日 18:00 | `feedroom-cards weekly-publish` | 設定已備妥，待 [#24](https://github.com/coletangsy/feedroom/issues/24) 驗收後載入 |
+| 每週四 15:00 | `feedroom-cards paper-publish` | `local.feedroom.paper` 已載入 |
+| 週日 18:00 | `feedroom-cards weekly-publish` | `local.feedroom.weekly` 已載入 |
 
-論文排程的 `StartCalendarInterval` 用 `Weekday` 1–6。LaunchAgent 執行前亦會核對香港日期，避免 Mac 在星期日喚醒時補跑錯過的論文摘要。
+論文排程的 `StartCalendarInterval` 設為 `Weekday=4`。LaunchAgent 在啟動 Compose 前會核對香港星期幾。Mac 若在其他日子喚醒，便略過錯過的論文任務。
 
 在其他主機使用 cron 時，把以下 UTC 範例的路徑換成實際 checkout 和 Docker 路徑。啟用週報時，如仍有 Sunday Notes 觸發器，先停用該觸發器。
 
 ```cron
 30 1 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards publish --with-cards
-0 7 * * 1-6 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
+0 7 * * 4 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
 # 啟用週報後加入以下排程。
 # 0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards weekly-publish
 ```
