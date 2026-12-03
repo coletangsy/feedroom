@@ -6,7 +6,7 @@ Feedroom is an installable Python package for a daily Hong Kong-dated AI and dat
 
 ![Feedroom architecture from local schedules and source evidence to the shared SQLite journal, R2 card media and Threads](docs/diagrams/feedroom-architecture.png)
 
-[Open the scrollable architecture diagram](docs/diagrams/feedroom-architecture.html)
+[Open the scrollable v00004 architecture diagram](docs/diagrams/feedroom-architecture.html). The current schedule is in the deployment table below.
 
 ## Threads post formats
 
@@ -18,13 +18,13 @@ Feedroom is an installable Python package for a daily Hong Kong-dated AI and dat
 
 ## Current deployment
 
-As of v00003 (2026-11-29), the Mac uses Docker Desktop's `desktop-linux` context, the `feedroom` Compose project, and `feedroom-cards:v00003`. The `threads-state` volume is mounted at `/data`.
+The Mac uses Docker Desktop's `desktop-linux` context, the `feedroom` Compose project, and a versioned `feedroom-cards` image. The `threads-state` volume is mounted at `/data`.
 
 | Hong Kong time | Compose service and command | Mac LaunchAgent |
 | --- | --- | --- |
 | Daily 09:30 | `feedroom-cards publish --with-cards` | Loaded as `local.feedroom.publish` |
-| Monday–Saturday 15:00 | `feedroom-cards paper-publish` | Loaded as `local.feedroom.paper` |
-| Sunday 18:00 | `feedroom-cards weekly-publish` | Staged pending afternoon-paper acceptance |
+| Thursday 15:00 | `feedroom-cards paper-publish` | Loaded as `local.feedroom.paper` |
+| Sunday 18:00 | `feedroom-cards weekly-publish` | Loaded as `local.feedroom.weekly` |
 
 The Mac keeps its publication journal in SQLite at `/data/threads.sqlite3` and uses Cloudflare R2 for private card media.
 
@@ -73,7 +73,9 @@ When `publish` collects the daily digest, it atomically replaces an account-spec
 
 The paper selector checks arXiv abstracts in shortlist order. A fresh collection can retry an abstract that was unavailable when checking the morning snapshot. The writer receives the title and bounded original abstract, validates a one- or two-sentence Cantonese summary and checks that the Hong Kong date, section label, title and summary fit within 500 characters. The arXiv URL is not part of that text. If both drafting attempts fail validation, selection continues with the next paper. `paper-preview` and `paper-publish` share this selection, which skips papers without an arXiv link and produces no post when no draft qualifies. `paper-publish` verifies the account and shares the daily publisher's conditional claims and recovery. After the root post is published, the journal records `reply_pending` and the root post ID. The publisher then sends one text reply that contains only the arXiv URL, stores `reply_post_id`, and marks the record published. `reply_pending`, `reply_ready`, and `reply_publishing` are not the shared `publishing` status, so an unfinished reply does not block the morning digest. The next `paper-publish` finishes that reply before sending the current afternoon post, and does not publish the root again. A reply container that ends in `ERROR` or `EXPIRED` marks the paper record failed and does not publish the root again. The failed record keeps its root post ID, so later digest and paper selection still treat that paper as seen. Sending the reply requires `threads_manage_replies`.
 
-Bare date keys retain their daily meaning in SQLite. Non-daily posts use `<HK date>:<slot>`, with `paper` for the afternoon post and `weekly` for the Sunday digest. Paper preview opens the configured account journal read-only and shares the publisher's exclusion rules. On a first run it treats a missing journal or a SQLite database without a journals table as empty history. The account journal supplies paper deduplication across slots. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account. The current slot can proceed once another slot's container is confirmed published or terminally failed and the journal has been updated. The Mac schedules `paper-publish` at 15:00 HKT Monday through Saturday. Its LaunchAgent checks the Hong Kong weekday before starting Compose so a missed run resumed on a Sunday exits before publishing.
+Bare date keys retain their daily meaning in SQLite. Non-daily posts use `<HK date>:<slot>`, with `paper` for the afternoon post and `weekly` for the Sunday digest. Paper preview opens the configured account journal read-only and shares the publisher's exclusion rules. On a first run it treats a missing journal or a SQLite database without a journals table as empty history. The account journal supplies paper deduplication across slots. Existing arXiv links with version suffixes use the same identity as the unversioned paper. An unresolved container blocks further sends for the account. The current slot can proceed once another slot's container is confirmed published or terminally failed and the journal has been updated.
+
+The Mac schedules `paper-publish` every Thursday at 15:00 HKT. The LaunchAgent checks the Hong Kong weekday and skips a missed run if macOS resumes it on another day.
 
 ## Weekly digest
 
