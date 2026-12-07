@@ -77,7 +77,7 @@ https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-too
 
 ![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、週報、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
 
-本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。圖中標示的是 v00004 發版時的排程。 [主機現行排程](#主機排程與發佈紀錄) · [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
+本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。圖中是 v00004 的架構及排程。 [主機現行排程](#主機排程與發佈紀錄) · [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
 
 ## 本機 Docker
 
@@ -99,22 +99,26 @@ docker compose run --rm feedroom preview --editorial
 
 `preview --cards-dir` 依帖文清單的順序為每則消息輸出一張 1080 × 1350 px PNG。每張卡頂部標示「每日 AI 摘要」。JSON 的 `draft.text` 是香港日期及標題清單，`draft.cards` 包含相同標題、摘要、來源與原文網址，`card_images` 對應由 `01.png` 開始的圖檔。預覽 JSON 的 `draft.source_urls` 和發佈紀錄會按標題順序保存原文連結。輸出目錄須是新目錄，重跑可另選目錄。
 
-在 Python 環境安裝 `.[cards]` 及 Chromium 後，可用測試資料重播。範例 JSON 收錄五則虛構消息，預覽毋須憑證。
+在本機以 Python 重播時，先安裝 Fontconfig、提供 `pango-view` 的 Pango 工具，以及 Noto Sans CJK HK 字型。
+
+- macOS 可用 `brew install pango` 和 `brew install --cask font-noto-sans-cjk-hk`。 [Pango](https://formulae.brew.sh/formula/pango) · [Noto Sans CJK HK](https://formulae.brew.sh/cask/font-noto-sans-cjk-hk)
+- Debian 可用 `apt install fontconfig pango1.0-tools fonts-noto-cjk fonts-noto-color-emoji fonts-unifont`。
+
+範例 JSON 收錄五則虛構消息，預覽毋須憑證。
 
 ```sh
 python -m pip install '.[cards]'
-python -m playwright install --only-shell chromium
 feedroom preview --candidates tests/fixtures/card_candidates.json --cards-dir build/cards-fixture
 ```
 
 來源模式摘錄來源摘要的首一至兩句完整句子。加上 `--editorial` 可用 OpenRouter 撰寫有來源支持的粵語標題及一至兩句圖卡摘要。每則編輯標題最多 40 字元。內容不合格式時，程式會重試整份草稿，日更最多呼叫模型三次。最後一稿只保留合格消息，一則也可發出，零則則跳過。圖卡摘要可留空。已通過的日更草稿若仍有寫稿額度，可補寫空白摘要，最後仍欠摘要的圖卡會保留標題。
 
-Docker 的 `cards` target 隨附 Chromium 和 Noto CJK 字型。以下使用同一份五則消息的 fixture，並將圖檔寫入本機 `build/`。 [Playwright Docker 文件](https://playwright.dev/python/docs/docker)
+Docker 的 `cards` target 使用 Alpine，內附 Pango、Pillow、Noto Sans CJK 港版字型、emoji 和後備字型。Pango 會按圖卡的欄寬及字級排版，斷行和字距會與舊版圖卡稍有不同。以下將同一份測試資料的圖卡寫入本機 `build/`。
 
 ```sh
 mkdir -p build
 docker build --target cards -t feedroom-cards:preview .
-docker run --rm --init --ipc=host --network none \
+docker run --rm --init --network none \
   --mount "type=bind,source=$PWD/tests/fixtures/card_candidates.json,target=/fixtures/cards.json,readonly" \
   --mount "type=bind,source=$PWD/build,target=/output" \
   feedroom-cards:preview preview --candidates /fixtures/cards.json --cards-dir /output/cards-docker

@@ -21,12 +21,12 @@ jobs:
         run: docker build --target cards -t feedroom-cards:check .
       - name: Run the Python suite in the cards image
         run: |
-          docker run --rm --init --ipc=host --network none --workdir /tmp \
+          docker run --rm --init --network none --workdir /tmp \
             --mount "type=bind,source=$PWD/tests,target=/tests,readonly" \
             --entrypoint python feedroom-cards:check -m unittest discover -s /tests -v
       - name: Render the card fixture offline
         run: |
-          docker run --rm --init --ipc=host --network none --workdir /tmp \
+          docker run --rm --init --network none --workdir /tmp \
             --mount "type=bind,source=$PWD/tests/fixtures,target=/fixtures,readonly" \
             --entrypoint sh feedroom-cards:check -ec '
               feedroom --help
