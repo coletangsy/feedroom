@@ -87,6 +87,49 @@ class WeeklyWriterTests(TestCase):
         self.assertIn(second["id"], draft.related_ids)
         self.assertIn(second["title_id"], draft.related_ids)
 
+    def test_accepts_number_writing_without_token_matching(self):
+        first = story("Alpha")
+        first["summary_or_snippet"] = "Alpha introduced a new method used by 35K users."
+        reply = {
+            "items": [{
+                "event_id": "W1",
+                "headline": "Alpha 新方法服務咗 3.5萬名用戶",
+                "summary": "團隊交代新方法服務咗 3.5萬名用戶。",
+                "detail": "研究用另一套條件測試，結果同樣服務咗 3.5萬名用戶。",
+            }]
+        }
+        with (
+            patch("feedroom.weekly_writer.source_evidence", return_value=evidence(first)),
+            patch("feedroom.weekly_writer._complete_weekly", return_value=reply) as model,
+        ):
+            draft = write_weekly_draft([([first], True)], start=START, cutoff=CUTOFF)
+
+        self.assertIsNotNone(draft)
+        self.assertEqual(model.call_count, 1)
+        self.assertEqual(draft.cards[0].summary, reply["items"][0]["summary"])
+
+    def test_final_draft_keeps_valid_stories_and_drops_invalid_stories(self):
+        first, second = story("Alpha"), story("Bravo")
+        valid = {
+            "event_id": "W1", "headline": "Alpha 發布研究",
+            "summary": "團隊交代研究方法。", "detail": None,
+        }
+        invalid = {
+            "event_id": "W2", "headline": "Bravo 更新研究",
+            "summary": "團隊交代另一項方法。", "detail": "not a Cantonese sentence",
+        }
+        with (
+            patch("feedroom.weekly_writer.source_evidence", side_effect=[evidence(first), evidence(second)]),
+            patch("feedroom.weekly_writer._complete_weekly", side_effect=[
+                {"items": [invalid]}, {"items": [valid, invalid]},
+            ]) as model,
+        ):
+            draft = write_weekly_draft([([first], True), ([second], True)], start=START, cutoff=CUTOFF)
+
+        self.assertIsNotNone(draft)
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual(draft.source_urls, (first["url"],))
+
     def test_selects_at_most_three_stories_and_one_supplement(self):
         stories = [story("Alpha", score=12), story("Bravo", score=11), story("Charlie", score=10)]
         supplement = story("Supplement", score=20, source="Supplement")
@@ -118,15 +161,15 @@ class WeeklyWriterTests(TestCase):
             self.assertIsNone(write_weekly_draft([([old], True)], start=START, cutoff=CUTOFF))
         model.assert_not_called()
 
-    def test_retries_card_summaries_against_primary_source(self):
+    def test_retries_malformed_card_summaries(self):
         primary = story("Alpha")
         alternate = story("Alpha alternate", source="Alternate")
         alternate["summary_or_snippet"] = "The method only works offline and achieves 95%."
         dated = story("Dated", day="2026-11-19T05:22:00Z")
         valid = {"event_id": "W1", "headline": "Alpha 推出新方法", "summary": "團隊交代新方法。", "detail": None}
-        for group, unsupported in (([primary], "結果有 95%。"), ([primary, alternate], "結果有 95%。"),
-                                   ([dated], "團隊將部署時間減少 22 日。")):
-            replies = [{"items": [{**valid, "summary": unsupported}]}, {"items": [valid]}]
+        for group, malformed in (([primary], "結果有 95%"), ([primary, alternate], "結果有 95%"),
+                                 ([dated], "團隊將部署時間減少 22 日")):
+            replies = [{"items": [{**valid, "summary": malformed}]}, {"items": [valid]}]
             with (self.subTest(group=[item["title"] for item in group]),
                   patch.object(ArticleReader, "text", return_value=""),
                   patch("feedroom.weekly_writer._complete_weekly", side_effect=replies) as model):
@@ -134,7 +177,7 @@ class WeeklyWriterTests(TestCase):
                 self.assertEqual(model.call_count, 2)
                 self.assertEqual(draft.cards[0].summary, valid["summary"])
                 payload, feedback = model.call_args.args
-                self.assertIn("supported by the primary source", feedback)
+                self.assertIn("complete summary sentences", feedback)
                 event = payload["events"][0]
                 self.assertEqual(event["primary_source"]["url"], group[0]["url"])
                 self.assertNotIn("only works offline", json.dumps(event))
@@ -206,6 +249,9 @@ class WeeklyWriterTests(TestCase):
         )
         for label, groups, reply, error in cases:
             with self.subTest(case=label), patch("feedroom.weekly_writer._complete_weekly", return_value=reply) as model:
-                with self.assertRaisesRegex(EditorialError, error):
-                    write_weekly_draft(groups, start=START, cutoff=CUTOFF)
+                if label == "question":
+                    self.assertIsNone(write_weekly_draft(groups, start=START, cutoff=CUTOFF))
+                else:
+                    with self.assertRaisesRegex(EditorialError, error):
+                        write_weekly_draft(groups, start=START, cutoff=CUTOFF)
                 self.assertEqual(model.call_count, 2)

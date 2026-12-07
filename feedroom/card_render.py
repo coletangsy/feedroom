@@ -1,98 +1,196 @@
 """Render structured digest cards as 1080 by 1350 PNG files."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from itertools import groupby
-import os
 from pathlib import Path
 import re
+from subprocess import DEVNULL, CalledProcessError, TimeoutExpired, run
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from .briefing import Card
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as PillowImage
 
 
 CARD_WIDTH = 1080
 CARD_HEIGHT = 1350
+_CARD_PADDING = 79
+_TEXT_WIDTH = CARD_WIDTH - (_CARD_PADDING * 2)
+_DAILY_STORY_TOP = 264
+_WEEKLY_STORY_TOP = 364
+_STORY_BOTTOM = CARD_HEIGHT - _CARD_PADDING - 50
+_STORY_GAP = 43
 _DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
 ASSETS = Path(__file__).with_name("card_assets")
+_INK = "#17161a"
+_DAILY_PAPER = "#eee8db"
+_DAILY_QUIET = "#524c44"
+_WEEKLY_PAPER = "#e7ebdf"
+_WEEKLY_QUIET = "#3e4b40"
+_FONT = "Noto Sans CJK HK"
+_TEXT_TIMEOUT = 10
 
 
-def _load_and_fit_card(page, item: Card, *, headline_size: int | None = None) -> int:
-    """Populate the template with literal text and shrink the card to fit."""
-    date = (item.source_date or "").strip()
-    if match := _DATE.match(date):
-        date = match[1]
-    result = page.evaluate(
-        """
-        async ([title, description, source, date, headlineSize]) => {
-          const card = document.querySelector('.card');
-          const story = card.querySelector('.story');
-          const headline = story.querySelector('.headline');
-          const summary = story.querySelector('.summary');
-          const metadata = card.querySelector('.metadata');
-          const time = metadata.querySelector('time');
-          time.textContent = time.dateTime = date;
-          metadata.querySelector('.dated').hidden = !date;
-          metadata.querySelector('strong').textContent = source;
-          summary.textContent = description;
-          summary.hidden = !description;
-          summary.style.fontSize = metadata.style.fontSize = '';
-          headline.style.fontSize = headlineSize === null ? '' : `${headlineSize}px`;
-          const weekly = card.dataset.edition === 'weekly';
-          const segmenter = new Intl.Segmenter('zh-HK', { granularity: 'word' });
-          headline.replaceChildren(...Array.from(segmenter.segment(title), ({ segment }) => {
-            if (!/^\\p{Script=Han}{2,}$/u.test(segment)) return document.createTextNode(segment);
-            const word = document.createElement('span');
-            word.className = 'headline-word';
-            word.textContent = segment;
-            return word;
-          }));
-          await document.fonts.ready;
-          const sizes = { headline: headlineSize ?? 97, summary: description ? 50 : 0, metadata: 38 };
-          const cardBox = card.getBoundingClientRect();
-          const elements = card.querySelectorAll('.brand, .story, .headline, .summary:not([hidden]), .brand-mark, .metadata');
-          const contained = () => Array.from(elements).every(element => {
-            const box = element.getBoundingClientRect();
-            return box.top >= cardBox.top - 1 && box.bottom <= cardBox.bottom + 1 &&
-              box.left >= cardBox.left - 1 && box.right <= cardBox.right + 1;
-          });
-          for (;;) {
-            const inside = contained();
-            if (inside && story.scrollHeight <= story.clientHeight + 1) return sizes.headline;
-            if (!inside && sizes.metadata > 26) {
-              sizes.metadata -= 2;
-              metadata.style.fontSize = `${sizes.metadata}px`;
-            } else if (headlineSize === null && sizes.headline > 57 && (!weekly || sizes.summary <= 42)) {
-              sizes.headline -= 4;
-              headline.style.fontSize = `${sizes.headline}px`;
-            } else if (sizes.summary > 32) {
-              sizes.summary -= 2;
-              summary.style.fontSize = `${sizes.summary}px`;
-            } else {
-              return null;
-            }
-          }
-        }
-        """,
-        [item.headline.strip(), (item.summary or "").strip(), item.source_name.strip(), date, headline_size],
-    )
-    if result is None:
-        raise ValueError("Card text does not fit within 1080 × 1350 after font-size adjustment.")
-    return result
+@dataclass
+class _CardLayout:
+    headline: PillowImage
+    summary: PillowImage | None
+    metadata: PillowImage
+    headline_size: int
+    height: int
 
 
-def _render_card(page, item: Card, destination: Path, *, headline_size: int | None = None) -> None:
-    _load_and_fit_card(page, item, headline_size=headline_size)
-    page.locator(".card").screenshot(path=str(destination), type="png")
-    if destination.stat().st_size == 0:
-        raise OSError(f"Renderer created an empty image: {destination}")
+class _NativeRenderer:
+    """Compose Pango text layers and Pillow images without a browser runtime."""
+
+    def __init__(self, text_path: Path):
+        try:
+            from PIL import Image, ImageChops, ImageDraw, ImageEnhance
+        except ImportError as error:
+            raise ValueError("Install feedroom[cards] to render cards with Pango and Pillow.") from error
+
+        self.Image = Image
+        self.ImageChops = ImageChops
+        self.ImageDraw = ImageDraw
+        self.ImageEnhance = ImageEnhance
+        self.text_path = text_path
+        logo_path = ASSETS / "brand.webp"
+        if not logo_path.is_file():
+            raise OSError(f"Feedroom card assets are unavailable: {logo_path}")
+        with Image.open(logo_path) as image:
+            self.logo = image.convert("RGB")
+
+    def text_layer(
+        self,
+        text: str,
+        *,
+        size: int,
+        color: str,
+        weight: str = "",
+        width: int | None = None,
+        spacing: int = 0,
+    ) -> PillowImage | None:
+        if not text:
+            return None
+        font = f"{_FONT} {weight} {size}".strip()
+        command = [
+            "pango-view",
+            "--no-display",
+            "--pixels",
+            "--margin=0",
+            "--language=zh-hk",
+            "--background=transparent",
+            f"--foreground={color}",
+            f"--font={font}",
+            f"--spacing={spacing}",
+            f"--text={text}",
+            f"--output={self.text_path}",
+        ]
+        if width is not None:
+            command.extend((f"--width={width}", "--wrap=word-char"))
+        self.text_path.unlink(missing_ok=True)
+        try:
+            run(command, check=True, stdout=DEVNULL, stderr=DEVNULL, timeout=_TEXT_TIMEOUT)
+        except FileNotFoundError as error:
+            raise ValueError("Install the Pango tools (pango-view) to render cards.") from error
+        except (CalledProcessError, OSError, TimeoutExpired, ValueError) as error:
+            raise ValueError("Unable to render card text with Pango.") from error
+
+        try:
+            with self.Image.open(self.text_path) as rendered:
+                image = rendered.convert("RGBA")
+                bounds = image.getbbox()
+                return image.crop(bounds) if bounds else None
+        except (OSError, ValueError) as error:
+            raise ValueError("Pango created an invalid card text image.") from error
+
+    @staticmethod
+    def _date(value: str | None) -> str:
+        value = (value or "").strip()
+        match = _DATE.match(value)
+        return match[1] if match else value
+
+    def _metadata(self, item: Card, *, size: int, color: str):
+        date = self._date(item.source_date)
+        text = f"{date} · 來源 {item.source_name.strip()}" if date else f"來源 {item.source_name.strip()}"
+        return self.text_layer(text, size=size, color=color, width=755)
+
+    def _layout(self, item: Card, *, weekly: bool, headline_size: int | None = None) -> _CardLayout:
+        quiet = _WEEKLY_QUIET if weekly else _DAILY_QUIET
+        current_headline_size = headline_size or 97
+        summary_size = 50
+        metadata_size = 38
+        max_height = _STORY_BOTTOM - (_WEEKLY_STORY_TOP if weekly else _DAILY_STORY_TOP)
+        while True:
+            headline = self.text_layer(
+                item.headline.strip(), size=current_headline_size, weight="Bold",
+                color=_INK, width=_TEXT_WIDTH,
+            )
+            summary = self.text_layer(
+                (item.summary or "").strip(), size=summary_size, color=quiet,
+                width=_TEXT_WIDTH, spacing=12,
+            )
+            metadata = self._metadata(item, size=metadata_size, color=quiet)
+            if headline is None:
+                raise ValueError("Card headline cannot be empty.")
+            height = headline.height + (_STORY_GAP + summary.height if summary is not None else 0)
+            metadata_fits = metadata is not None and metadata.height <= 70
+            if metadata_fits and height <= max_height:
+                return _CardLayout(headline, summary, metadata, current_headline_size, height)
+            if not metadata_fits and metadata_size > 26:
+                metadata_size -= 2
+            elif headline_size is None and current_headline_size > 57 and (
+                not weekly or summary_size <= 42
+            ):
+                current_headline_size -= 4
+            elif summary_size > 32:
+                summary_size -= 2
+            else:
+                raise ValueError("Card text does not fit within 1080 × 1350 after font-size adjustment.")
+
+    def _compose(self, layout: _CardLayout, *, weekly: bool) -> PillowImage:
+        paper = _WEEKLY_PAPER if weekly else _DAILY_PAPER
+        canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), paper)
+        drawer = self.ImageDraw.Draw(canvas)
+        logo = self.logo
+        if weekly:
+            logo = self.ImageChops.multiply(
+                self.ImageEnhance.Brightness(logo).enhance(1.18),
+                self.Image.new("RGB", logo.size, paper),
+            )
+        canvas.paste(logo, (866, 79))
+        brand = self.text_layer("untitledagent", size=34, weight="Bold", color=paper)
+        edition = self.text_layer(
+            "一週回看" if weekly else "每日 AI 摘要", size=42, weight="Bold", color=_INK,
+        )
+        if brand is None or edition is None:
+            raise OSError("Card header could not be rendered.")
+        pill_right = 97 + brand.width + 18
+        drawer.rounded_rectangle((79, 79, pill_right, 136), radius=14, fill=_INK)
+        canvas.paste(brand, (97, 93), brand)
+        canvas.paste(edition, (pill_right + 24, 88), edition)
+        canvas.paste(layout.metadata, (79, 159), layout.metadata)
+        story_top = _WEEKLY_STORY_TOP if weekly else (_DAILY_STORY_TOP + _STORY_BOTTOM - layout.height) // 2
+        canvas.paste(layout.headline, (79, story_top), layout.headline)
+        if layout.summary is not None:
+            canvas.paste(layout.summary, (79, story_top + layout.headline.height + _STORY_GAP), layout.summary)
+        return canvas
+
+    def render(
+        self, item: Card, destination: Path, *, weekly: bool, headline_size: int | None = None,
+    ) -> None:
+        layout = self._layout(item, weekly=weekly, headline_size=headline_size)
+        self._compose(layout, weekly=weekly).save(destination, format="PNG")
+        if destination.stat().st_size == 0:
+            raise OSError(f"Renderer created an empty image: {destination}")
 
 
 def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = False) -> tuple[Path, ...]:
-    """Render one image per card in order and atomically finalize the batch.
-
-    ``output_dir`` must not exist. Existing files and batches are never replaced.
-    The Playwright import is intentionally delayed until cards are requested.
-    """
-
+    """Render one image per card in order and atomically finalize the batch."""
     cards = tuple(cards)
     if not cards:
         raise ValueError("Render at least one card.")
@@ -101,61 +199,34 @@ def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = Fa
         raise FileExistsError(f"Card output directory already exists: {output_dir}")
     output_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    try:
-        from playwright.sync_api import Error as PlaywrightError, sync_playwright
-    except ImportError as error:
-        raise ValueError("Install feedroom[cards] to render cards with Playwright.") from error
-
     with TemporaryDirectory(prefix=f".{output_dir.name}.tmp-", dir=output_dir.parent) as temporary:
-        temp_dir = Path(temporary)
-        browser_path = os.environ.get("FEEDROOM_BROWSER_PATH", "").strip() or None
-        with sync_playwright() as playwright:
-            try:
-                browser = playwright.chromium.launch(headless=True, executable_path=browser_path)
-            except Exception as error:
-                raise ValueError(
-                    "Unable to launch Chromium. Install feedroom[cards] browsers or set "
-                    "FEEDROOM_BROWSER_PATH to a trusted Chromium executable."
-                ) from error
-
-            try:
-                paths = []
-                page = browser.new_page(viewport={"width": CARD_WIDTH, "height": CARD_HEIGHT}, device_scale_factor=1)
-                assets = [ASSETS / name for name in ("card.html", "cards.css", "brand.webp")]
-                for asset in assets:
-                    if not asset.is_file():
-                        raise OSError(f"Feedroom card assets are unavailable: {asset}")
-                allowed = {asset.as_uri() for asset in assets}
-                page.route("**/*", lambda route: route.continue_() if route.request.url in allowed else route.abort())
-                page.goto(assets[0].as_uri())
-                if not page.evaluate("getComputedStyle(document.querySelector('.card')).display === 'flex' && "
-                                     "document.querySelector('.brand-mark').naturalWidth"):
-                    raise OSError("Feedroom card assets are unavailable.")
-                if weekly:
-                    page.locator(".card").evaluate("card => card.dataset.edition = 'weekly'")
-                    page.locator(".edition-label").evaluate("label => label.textContent = '一週回看'")
-                    groups = (group for _, group in groupby(cards, key=lambda card: (card.source_url, card.headline)))
-                else:
-                    groups = ((card,) for card in cards)
-                for group in groups:
-                    group = tuple(group)
-                    headline_size = min(_load_and_fit_card(page, item) for item in group) if len(group) > 1 else None
-                    for item in group:
-                        path = output_dir / f"{len(paths) + 1:02d}.png"
-                        paths.append(path)
-                        _render_card(page, item, temp_dir / path.name, headline_size=headline_size)
-            except PlaywrightError as error:
-                card_label = f" {len(paths):02d}" if paths else ""
-                raise ValueError(f"Unable to render card{card_label}: {error}") from error
-            finally:
-                browser.close()
+        work = Path(temporary)
+        staging = work / "cards"
+        staging.mkdir()
+        renderer = _NativeRenderer(work / "text.png")
+        paths = []
+        if weekly:
+            groups = (
+                tuple(group)
+                for _, group in groupby(cards, key=lambda card: (card.source_url, card.headline))
+            )
+        else:
+            groups = ((card,) for card in cards)
+        for group in groups:
+            shared_size = None
+            if len(group) > 1:
+                shared_size = min(renderer._layout(card, weekly=weekly).headline_size for card in group)
+            for item in group:
+                path = staging / f"{len(paths) + 1:02d}.png"
+                renderer.render(item, path, weekly=weekly, headline_size=shared_size)
+                paths.append(output_dir / path.name)
 
         try:
             output_dir.mkdir()
         except FileExistsError as error:
             raise FileExistsError(f"Card output path appeared while rendering: {output_dir}") from error
         try:
-            temp_dir.replace(output_dir)
+            staging.replace(output_dir)
         except OSError:
             if output_dir.is_dir() and not any(output_dir.iterdir()):
                 output_dir.rmdir()

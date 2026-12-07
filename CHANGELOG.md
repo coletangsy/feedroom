@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [v00007] - 2026-12-07
+
+### Changed
+
+- Run the scheduled Threads paper post every Thursday at 15:00 HKT. Skip catch-up runs resumed on any other day.
+- Drop numeric-token validation for all three editions and keep source-backed figure requirements in the prompts. Daily and weekly digests can publish the valid stories from their final draft, even when only one qualifies.
+- Test the scheduled `cards` Docker target in CI, including an offline fixture render. Align the host schedule, Threads reply permissions and SQLite maintenance documentation.
+- Slim the scheduled `cards` image by rendering daily and weekly PNGs with Pango and Pillow on Alpine. Line wrapping and text spacing now follow Pango's layout.
+
+### Fixed
+
+- Continue the current daily digest after confirming an older daily post in the same run.
+- Match versioned arXiv links to the same paper when building weekly coverage from daily posts.
+
 ## [v00006] - 2026-12-02
 
 ### Changed

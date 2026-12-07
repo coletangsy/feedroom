@@ -3,9 +3,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from http.client import IncompleteRead
+import importlib.util
 import io
 import json
 from pathlib import Path
+from shutil import which
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
@@ -16,6 +18,7 @@ from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, candidate
 from feedroom.evidence import arxiv_story_key
 from feedroom.journal import LocalJournal
+from feedroom.media import R2Media
 from feedroom.publishing import deliver, used_story_keys
 from feedroom.threads import Threads, ThreadsError
 from cli_support import cli_json
@@ -216,6 +219,29 @@ class PublishingTests(unittest.TestCase):
         self.threads.publish.assert_called_once_with("22")
         self.threads.create_image.assert_called_once()
 
+    @unittest.skipUnless(which("pango-view") and importlib.util.find_spec("PIL"),
+                         "Pango and Pillow are required to render cards")
+    def test_deliver_sends_rendered_pngs_to_r2_and_threads(self):
+        lead = story("香港研究團隊公開新模型 🤖", "https://example.com/model", "團隊公佈新版工具。")
+        other = story("資料平台改善向量檢索", "https://example.org/platform", "用戶可以自行託管。")
+        s3 = Mock()
+        urls = ("https://cards.example/01.png", "https://cards.example/02.png")
+        s3.generate_presigned_url.side_effect = urls
+        self.threads.create_image.side_effect = ("54", "13")
+        self.threads.create_carousel.return_value = "22"
+
+        published = self._deliver(lambda _: result(lead, other), write=partial(select_draft, include_cards=True),
+                                  media=R2Media(s3, "cards"))
+
+        self.assertEqual(published["status"], "published")
+        writes = [request.kwargs for request in s3.put_object.call_args_list]
+        self.assertEqual(len(writes), 2)
+        for index, request in enumerate(writes, 1):
+            self.assertTrue(request["Key"].startswith(f"threads/{DAY}/{index:02d}-"))
+            self.assertEqual(request["ContentType"], "image/png")
+        self.assertEqual([request.args[0] for request in self.threads.create_image.call_args_list], list(urls))
+        self.threads.publish.assert_called_once_with("22")
+
     def test_carousel_retry_reuses_confirmed_image_children(self):
         first, second, media, urls, write = self._card_batch(("54", ThreadsError("Second image unavailable"), "13"))
         collect = Mock(return_value=result(first, second))
@@ -352,7 +378,7 @@ class PublishingTests(unittest.TestCase):
         self.threads.publication_time = Mock(return_value="2026-11-19T17:02:00+00:00")
         reconciled = self._deliver(collect, NOW + timedelta(days=1))
 
-        self.assertEqual(reconciled, {"status": "reconciled", "day": DAY, "post_id": "33"})
+        self.assertEqual(reconciled, {"status": "no_story", "day": "2026-11-21", "collection_errors": []})
         self.threads.status.assert_called_with("22")
         self.threads.find_post.assert_called_once_with(
             f"{DAY} | 每日 AI 摘要\n\n- {original['title']}", str(int(NOW.timestamp())), link_attachment=None,
@@ -361,7 +387,33 @@ class PublishingTests(unittest.TestCase):
         (posts, _) = self.journal.read()
         self.assertEqual(posts[DAY]["post_id"], "33")
         self.assertEqual(posts[DAY]["published_at"], "2026-11-19T17:02:00+00:00")
+        self.assertEqual(posts[DAY]["status"], "published")
+        self.assertEqual(collect.call_count, 2)
+
+    def test_prior_day_reconciliation_continues_with_current_daily_post(self):
+        previous_day = "2026-11-19"
+        previous_post = {
+            "status": "publishing",
+            "container_id": "old-container",
+            "text": "2026-11-19 | 每日 AI 摘要\n\n- Yesterday's model research",
+            "prepared_at": "1763552400",
+        }
+        self._save_posts({previous_day: previous_post})
+        self.threads.status.side_effect = ["PUBLISHED", "FINISHED"]
+        self.threads.find_post.return_value = "old-post"
+        current = story("Today's model research")
+        collect = Mock(return_value=result(current))
+
+        published = self._deliver(collect)
+
+        self.assertEqual(published["status"], "published")
+        self.assertEqual(published["day"], DAY)
+        self.assertEqual(self.journal.read()[0][previous_day]["status"], "published")
+        self.assertEqual(self.journal.read()[0][previous_day]["post_id"], "old-post")
+        self.assertEqual(self.journal.read()[0][DAY]["status"], "published")
         collect.assert_called_once()
+        self.threads.find_post.assert_called_once()
+        self.threads.publish.assert_called_once_with("22")
 
     def test_reconciles_legacy_journal_entries(self):
         cases = (

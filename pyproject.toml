@@ -12,7 +12,7 @@ dependencies = ["trafilatura>=2,<3"]
 
 [project.optional-dependencies]
 r2 = ["boto3>=1.37,<2"]
-cards = ["playwright>=1.65,<1.66"]
+cards = ["Pillow>=11,<13"]
 
 [project.scripts]
 feedroom = "feedroom.cli:main"
@@ -21,4 +21,4 @@ feedroom = "feedroom.cli:main"
 include = ["feedroom", "feedroom.prompts", "feedroom.card_assets"]
 
 [tool.setuptools.package-data]
-feedroom = ["prompts/*.md", "card_assets/*.html", "card_assets/*.css", "card_assets/*.webp"]
+feedroom = ["prompts/*.md", "card_assets/*.webp"]

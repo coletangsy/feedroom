@@ -16,13 +16,24 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13'
-      - run: python -m pip install '.[r2]'
-      - run: python -m unittest discover -s tests -v
-      - run: feedroom --help
-        working-directory: /tmp
       - run: docker compose config --quiet
-      - run: docker build -t feedroom:check .
-      - run: docker run --rm --network none feedroom:check --help
+      - name: Build the scheduled cards target
+        run: docker build --target cards -t feedroom-cards:check .
+      - name: Run the Python suite in the cards image
+        run: |
+          docker run --rm --init --network none --workdir /tmp \
+            --mount "type=bind,source=$PWD/tests,target=/tests,readonly" \
+            --entrypoint python feedroom-cards:check -m unittest discover -s /tests -v
+      - name: Render the card fixture offline
+        run: |
+          docker run --rm --init --network none --workdir /tmp \
+            --mount "type=bind,source=$PWD/tests/fixtures,target=/fixtures,readonly" \
+            --entrypoint sh feedroom-cards:check -ec '
+              feedroom --help
+              feedroom preview --candidates /fixtures/card_candidates.json --cards-dir /tmp/cards
+              set -- /tmp/cards/*.png
+              test "$#" -eq 5
+              for card in "$@"; do
+                test -s "$card"
+              done
+            '

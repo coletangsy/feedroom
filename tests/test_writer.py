@@ -61,32 +61,24 @@ class WriterTests(TestCase):
         self.assertEqual(draft.source_url, paper["url"])
         self.assertIsNone(draft.cards[0].source_date)
 
-    def test_weekly_coverage_date_cannot_support_a_paper_headline_or_summary(self):
+    def test_numeric_writing_does_not_use_coverage_dates_as_a_validation_gate(self):
         paper = candidate("DAIR.AI Papers", "Evaluating agent memory", "https://arxiv.org/abs/2611.12346",
                           "2026-11-15", "The team reported 72% accuracy.", 7, section="reading")
         valid = {"event_id": "E1", "headline": "研究團隊評估代理記憶", "summary": "研究團隊報告準確率有 72%。"}
-        cases = (
-            ("headline", "團隊喺 2026-11-15 發表研究", "selected event"),
-            ("summary", "團隊於 2026-11-15 發表研究。", "unsupported_figures"),
-        )
-        for field, dated_text, feedback in cases:
+        cases = (("headline", "團隊喺 2026-11-15 發表研究"),
+                 ("summary", "團隊於 2026-11-15 發表研究。"))
+        for field, dated_text in cases:
             with (
                 self.subTest(field=field),
                 patch.object(ArticleReader, "text", return_value=""),
-                patch("feedroom.writer.complete_json", side_effect=[
-                    {"items": [{**valid, field: dated_text}]},
-                    {"E1": valid["summary"]} if field == "summary" else {"items": [valid]},
-                ]) as model,
+                patch("feedroom.writer.complete_json", return_value={"items": [{**valid, field: dated_text}]}) as model,
             ):
                 draft = write_draft(collected(paper), set(), include_cards=True)
 
-                self.assertEqual(model.call_count, 2)
-                if field == "summary":
-                    self.assertEqual(model.call_args.args[1]["cards"]["E1"]["reason"], feedback)
-                else:
-                    self.assertIn(feedback, model.call_args.args[2])
-                self.assertEqual(draft.cards[0].headline, valid["headline"])
-                self.assertEqual(draft.cards[0].summary, valid["summary"])
+                self.assertEqual(model.call_count, 1)
+                expected_headline = dated_text if field == "headline" else valid["headline"]
+                self.assertEqual(draft.cards[0].headline, expected_headline)
+                self.assertEqual(draft.cards[0].summary, dated_text if field == "summary" else valid["summary"])
 
     def test_links_come_from_collector_and_duplicate_sources_are_grouped(self):
         with patch("feedroom.writer.complete", return_value=DRAFT) as model:
@@ -105,30 +97,33 @@ class WriterTests(TestCase):
 
     def test_retries_grounding_errors_without_using_numbers_from_other_events(self):
         valid = editorial(DRAFT["items"][0]["headline"], "資料庫工具")
-        wrong = editorial("研究團隊指準確率有 95%", "資料庫工具")
+        wrong = {"items": [
+            {"event_id": "E9", "headline": "研究團隊指準確率有 95%"},
+            valid["items"][1],
+        ]}
         with patch("feedroom.writer.complete", side_effect=[wrong, valid]) as model:
             result = write_draft(collected(ARTICLE, OTHER), set())
         self.assertIn("72%", result.text)
         self.assertNotIn("95%", result.text)
-        self.assertIn("selected event", model.call_args.args[1])
+        self.assertIn("supplied evidence", model.call_args.args[1])
 
     def test_uses_a_valid_card_summary_from_the_third_attempt(self):
         valid = {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 72%。"}
         with patch("feedroom.writer.complete_json", side_effect=[
-            {"items": [{**valid, "headline": "研究團隊指準確率有 95%"}]},
-            {"items": [{**valid, "summary": "模型準確率有 95%。"}]},
+            {"items": [{**valid, "headline": "研究團隊指準確率有 95%" * 5}]},
+            {"items": [{**valid, "summary": None}]},
             {"E1": valid["summary"]},
         ]) as model:
             draft = write_draft(collected(ARTICLE), set(), include_cards=True)
 
         self.assertEqual(model.call_count, 3)
-        self.assertIn("selected event", model.call_args_list[1].args[2])
+        self.assertIn("40 characters", model.call_args_list[1].args[2])
         self.assertEqual(set(model.call_args_list[2].args[1]["cards"]), {"E1"})
         self.assertEqual(draft.cards[0].summary, valid["summary"])
 
     def test_third_full_draft_keeps_an_empty_card_without_an_extra_model_call(self):
         final = {"items": [{**DRAFT["items"][0], "summary": None}]}
-        invalid = {"items": [{**final["items"][0], "headline": "研究團隊指準確率有 95%"}]}
+        invalid = {"items": [{**final["items"][0], "headline": "研究團隊指準確率有 95%" * 5}]}
         with patch("feedroom.writer.complete_json", side_effect=[invalid, invalid, final]) as model:
             draft = write_draft(collected(ARTICLE), set(), include_cards=True)
         self.assertEqual([req.kwargs["schema_name"] for req in model.call_args_list], ["threads_post"] * 3)
@@ -136,33 +131,55 @@ class WriterTests(TestCase):
         self.assertIsNone(draft.cards[0].summary)
         self.assertEqual(draft.cards[0].summary_omission_reason, "model_returned_null")
 
-    def test_omits_only_the_card_summary_that_still_has_unsupported_figures_after_three_attempts(self):
+    def test_accepts_number_writing_without_token_matching(self):
+        first = {**ARTICLE, "summary_or_snippet": "Researchers report 35K users for the benchmark."}
         reply = {"items": [
-            {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 95%。"},
+            {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型服務咗 3.5萬名用戶。"},
             {"event_id": "E2", "headline": "資料庫推出備份工具", "summary": "測試準確率有 95%。"},
         ]}
-        rejected = reply["items"][0]["summary"]
-        with patch("feedroom.writer.complete_json", side_effect=[reply, {"E1": rejected}, {"E1": rejected}]) as model:
-            draft = write_draft(collected(ARTICLE, OTHER), set(), include_cards=True)
+        with patch("feedroom.writer.complete_json", return_value=reply) as model:
+            draft = write_draft(collected(first, OTHER), set(), include_cards=True)
 
-        self.assertEqual(model.call_count, 3)
-        self.assertEqual(set(model.call_args.args[1]["cards"]), {"E1"})
-        self.assertEqual(model.call_args.args[1]["cards"]["E1"]["previous_summary"], rejected)
-        self.assertEqual(draft.cards[0].summary_omission_reason, "unsupported_figures")
+        self.assertEqual(model.call_count, 1)
         self.assertEqual(draft.text.splitlines()[1:], [
             "", "- 研究團隊發佈新模型", "- 資料庫推出備份工具",
         ])
         self.assertEqual(draft.source_urls, (ARTICLE["url"], OTHER["url"]))
-        self.assertEqual([card.summary for card in draft.cards], [None, "測試準確率有 95%。"])
+        self.assertEqual([card.summary for card in draft.cards], ["模型服務咗 3.5萬名用戶。", "測試準確率有 95%。"])
 
-    def test_omitting_an_unsupported_summary_still_rejects_an_unsupported_headline(self):
+    def test_final_draft_keeps_valid_stories_and_drops_invalid_stories(self):
+        valid = {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 72%。"}
+        invalid = {"event_id": "E2", "headline": "資料庫推出備份工具", "summary": "not a Cantonese sentence"}
+        with patch("feedroom.writer.complete_json", side_effect=[
+            {"items": [invalid]},
+            {"items": [invalid]},
+            {"items": [valid, invalid]},
+        ]) as model:
+            draft = write_draft(collected(ARTICLE, OTHER), set(), include_cards=True)
+
+        self.assertEqual(model.call_count, 3)
+        self.assertEqual(draft.source_urls, (ARTICLE["url"],))
+        self.assertEqual([card.headline for card in draft.cards], [valid["headline"]])
+
+    def test_final_draft_with_no_valid_stories_skips_publication(self):
         reply = {"items": [
-            {"event_id": "E1", "headline": "研究團隊發佈新模型", "summary": "模型準確率有 95%。"},
-            {"event_id": "E2", "headline": "資料庫工具準確率有 72%", "summary": None},
+            {"event_id": "E9", "headline": "研究團隊發佈新模型", "summary": "模型摘要。"},
         ]}
-        with (patch("feedroom.writer.complete", return_value=reply),
-              self.assertRaisesRegex(EditorialError, "selected event")):
-            write_draft(collected(ARTICLE, OTHER), set(), include_cards=True)
+        with patch("feedroom.writer.complete_json", return_value=reply) as model:
+            self.assertIsNone(write_draft(collected(ARTICLE, OTHER), set(), include_cards=True))
+        self.assertEqual(model.call_count, 3)
+
+    def test_final_draft_preserves_stories_that_fit_the_post_budget(self):
+        articles = daily_stories(6)
+        long_headlines = [f"{label}{'∑' * 37}" for label in "甲乙丙丁戊"]
+        reply = editorial(*long_headlines, "己項研究")
+        with patch("feedroom.writer.complete", return_value=reply) as model:
+            draft = write_draft(collected(*articles), set())
+
+        self.assertEqual(model.call_count, 3)
+        expected = (*articles[:4], articles[-1])
+        self.assertEqual(draft.source_urls, tuple(item["url"] for item in expected))
+        self.assertIn("己項研究", draft.text)
 
     def test_retries_long_headlines_and_uses_the_same_short_title_on_the_card(self):
         headline = "研究團隊發佈新模型"
@@ -226,8 +243,7 @@ class WriterTests(TestCase):
         with patch("feedroom.writer.complete", return_value={"items": [{
             "event_id": "E1", "headline": "睇 https://example.net",
         }]}) as model:
-            with self.assertRaises(EditorialError):
-                write_draft(collected(ARTICLE), set())
+            self.assertIsNone(write_draft(collected(ARTICLE), set()))
             self.assertEqual(model.call_count, 3)
             model.reset_mock()
             self.assertIsNone(write_draft(collected(ARTICLE, ALTERNATE), {ALTERNATE["id"]}))

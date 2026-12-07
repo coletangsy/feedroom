@@ -3,20 +3,18 @@
 import json
 import os
 import re
-import unicodedata
 from dataclasses import replace
 from importlib.resources import files
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
 from .briefing import (
-    MAX_CARD_SUMMARY, MAX_HEADLINES, SENTENCE_END, CardDraft, Draft, SelectedStory, build_draft, preview_day,
+    MAX_CARD_SUMMARY, MAX_HEADLINES, SENTENCE_END, CardDraft, Draft, SelectedStory, build_draft, format_post, preview_day,
 )
 from .collector import DAILY_PAPERS, DAIR_AI_PAPERS
 from .evidence import ArticleReader, group_stories, source_evidence, story_keys
 from .http import NoRedirect
 
-NUMBER = re.compile(r"[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?")
 UNSAFE_TEXT = re.compile(r"https?\s*[:：]|www\.|[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069<>\[\]`*@★•]", re.IGNORECASE)
 SIMPLIFIED = set("风买开发这说数据实权写软稳进选览优项网络页领结论报术应转让识压测验学与现层显样众获类关读书质访")
 CANTONESE = re.compile(r"[\u3400-\u9fff]")
@@ -24,10 +22,6 @@ MAX_EDITORIAL_HEADLINE = 40
 
 
 class EditorialError(RuntimeError):
-    pass
-
-
-class _UnsupportedSummaryFigures(EditorialError):
     pass
 
 
@@ -117,15 +111,6 @@ def complete(payload: dict, feedback: str | None, *, include_cards: bool = False
     return complete_json(prompt, payload, feedback, schema_name="threads_post", schema=schema)
 
 
-def numbers(text: str) -> set[str]:
-    return set(NUMBER.findall(unicodedata.normalize("NFKC", text)))
-
-
-def evidence_numbers(sources: list[dict]) -> set[str]:
-    claims = [{key: value for key, value in source.items() if key != "coverage_end_date"} for source in sources]
-    return numbers(json.dumps(claims, ensure_ascii=False))
-
-
 def is_traditional_chinese(text: str) -> bool:
     return bool(CANTONESE.search(text)) and SIMPLIFIED.isdisjoint(text)
 
@@ -135,65 +120,67 @@ def has_complete_sentences(text: str, maximum: int) -> bool:
     return 1 <= len(endings) <= maximum and endings[-1].end() == len(text)
 
 
-def validate_headline(headline: str, supported_numbers: set[str], *, feedback: str | None = None) -> None:
+def validate_headline(headline: str, *, feedback: str | None = None) -> None:
     if not is_traditional_chinese(headline) or UNSAFE_TEXT.search(headline):
         raise EditorialError(feedback or "Use single-line Traditional Chinese headlines without links, bullets, markup or mentions.")
     if len(headline) > MAX_EDITORIAL_HEADLINE:
         raise EditorialError(feedback or f"Choose a supported point that fits in {MAX_EDITORIAL_HEADLINE} characters with its necessary qualifiers.")
-    if not numbers(headline) <= supported_numbers:
-        raise EditorialError(feedback or "Copy figures exactly from the selected event or omit them.")
 
 
-def validate_summary(value: str | None, source: dict, headline: str) -> str | None:
+def validate_summary(value: str | None, headline: str) -> str | None:
     if value is None:
         return None
     summary = value.strip() if isinstance(value, str) else ""
     if (len(summary) > MAX_CARD_SUMMARY or not has_complete_sentences(summary, 2)
             or not is_traditional_chinese(summary) or UNSAFE_TEXT.search(summary)):
         raise EditorialError(f"Use one or two single-line Traditional Chinese summary sentences up to {MAX_CARD_SUMMARY} characters, or null.")
-    unsupported = numbers(summary) - evidence_numbers([source])
-    if unsupported:
-        raise _UnsupportedSummaryFigures(
-            f"These figures are unsupported by the primary source: {', '.join(sorted(unsupported))}. "
-            "Omit them or use the source's original values and units."
-        )
     if summary.rstrip("。！？.!?") == headline.rstrip("。！？.!?"):
         raise EditorialError("Use the card summary to add a detail, or return null.")
     return summary
 
 
-def card_summary(value: str | None, source: dict, headline: str) -> tuple[str | None, str | None]:
-    try:
-        summary = validate_summary(value, source, headline)
-    except _UnsupportedSummaryFigures:
-        return None, "unsupported_figures"
+def card_summary(value: str | None, headline: str) -> tuple[str | None, str | None]:
+    summary = validate_summary(value, headline)
     return summary, "model_returned_null" if summary is None else None
 
 
-def validate(reply: dict, groups: dict, evidence: dict, day: str, *, include_cards: bool = False) -> Draft | None:
+def validate(
+    reply: dict,
+    groups: dict,
+    day: str,
+    *,
+    include_cards: bool = False,
+    final: bool = False,
+) -> Draft | None:
     items = validate_items(reply, MAX_HEADLINES)
-    if not items:
-        return None
-
     selected = []
     selected_keys = set()
     fields = {"event_id", "headline", "summary"} if include_cards else {"event_id", "headline"}
     for item in items:
-        if not isinstance(item, dict) or set(item) != fields or not isinstance(item["headline"], str):
-            raise EditorialError("Return the requested fields for each item.")
-        event = item["event_id"]
-        if not isinstance(event, str) or event not in groups:
-            raise EditorialError("Select an event ID from the supplied evidence.")
-        group = groups[event]
-        keys = {key for article in group for key in story_keys(article)}
-        if selected_keys & keys:
-            raise EditorialError("Select each event only once.")
-        headline = item["headline"].strip()
-        validate_headline(headline, evidence_numbers(evidence[event]))
-        summary, reason = card_summary(item["summary"], evidence[event][0], headline) if include_cards else (None, None)
+        try:
+            if not isinstance(item, dict) or set(item) != fields or not isinstance(item["headline"], str):
+                raise EditorialError("Return the requested fields for each item.")
+            event = item["event_id"]
+            if not isinstance(event, str) or event not in groups:
+                raise EditorialError("Select an event ID from the supplied evidence.")
+            group = groups[event]
+            keys = {key for article in group for key in story_keys(article)}
+            if selected_keys & keys:
+                raise EditorialError("Select each event only once.")
+            headline = item["headline"].strip()
+            validate_headline(headline)
+            summary, reason = card_summary(item["summary"], headline) if include_cards else (None, None)
+        except EditorialError:
+            if not final:
+                raise
+            continue
+        if final and format_post([*(story.headline for story in selected), headline], day) is None:
+            continue
         selected.append(SelectedStory(headline, group, summary, reason))
         selected_keys.update(keys)
 
+    if not selected:
+        return None
     draft = build_draft(selected, day, made_with_ai=True, include_cards=include_cards)
     if draft is None:
         raise EditorialError("Shorten the headlines to fit together within the Threads limit of 500 characters.")
@@ -229,7 +216,7 @@ def repair_card_summaries(draft: CardDraft, items: list[dict], evidence: dict, a
         errors = []
         for event, card in pending.items():
             try:
-                summary, reason = card_summary(reply[event], evidence[event][0], card.headline)
+                summary, reason = card_summary(reply[event], card.headline)
             except EditorialError as error:
                 summary, reason = None, "invalid_summary"
                 errors.append(f"{event}: {error}")
@@ -273,12 +260,13 @@ def write_draft(
     feedback = None
     for remaining in (2, 1, 0):
         reply = complete(payload, feedback, include_cards=include_cards)
+        final = remaining == 0
         try:
-            draft = validate(reply, groups, evidence, day, include_cards=include_cards)
+            draft = validate(reply, groups, day, include_cards=include_cards, final=final)
         except EditorialError as error:
             feedback = str(error)
             continue
-        if isinstance(draft, CardDraft):
+        if isinstance(draft, CardDraft) and not final:
             return repair_card_summaries(draft, reply["items"], evidence, remaining)
         return draft
     raise EditorialError(f"Draft failed validation. {feedback}")
