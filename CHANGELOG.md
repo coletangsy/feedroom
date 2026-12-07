@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v00007] - 2026-12-07
+
 ### Changed
 
 - Run the scheduled Threads paper post every Thursday at 15:00 HKT. Skip catch-up runs resumed on any other day.
