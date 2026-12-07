@@ -124,6 +124,26 @@ def item_id(url: str, title: str) -> str:
     return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:20]
 
 
+ARXIV_PATH = re.compile(r"/(?:abs|pdf|html)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?(?:\.pdf)?/?")
+
+
+def arxiv_story_key(url: str) -> str | None:
+    try:
+        address = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    if address.scheme in {"http", "https"} and address.netloc.lower() in {
+        "arxiv.org", "www.arxiv.org", "export.arxiv.org",
+    }:
+        if match := ARXIV_PATH.fullmatch(address.path):
+            return item_id(f"https://arxiv.org/abs/{match[1]}", "")
+    return None
+
+
+def url_story_key(url: str) -> str:
+    return arxiv_story_key(url) or item_id(url, "")
+
+
 def title_id(title: str) -> str:
     return item_id("", title)
 
@@ -354,7 +374,7 @@ def in_calendar_window(value: str, start: datetime | None, as_of: datetime) -> b
 
 
 def matches_daily(item: dict[str, Any], keys: Set[str]) -> bool:
-    return bool(keys) and not keys.isdisjoint((item["id"], title_id(item["title"])))
+    return bool(keys) and not keys.isdisjoint((item["id"], title_id(item["title"]), url_story_key(item["url"])))
 
 
 def in_weekly_window(
@@ -488,19 +508,22 @@ def collect(
     ordered, latest, popular, curated = [], [], [], []
     known_titles: set[str] = set()
     known_ids: set[str] = set()
+    known_urls: set[str] = set()
     for item in sorted(raw_candidates, key=rank):
-        if item["id"] in known_ids or item["title_id"] in known_titles:
+        story_key = url_story_key(item["url"])
+        if item["id"] in known_ids or item["title_id"] in known_titles or story_key in known_urls:
             continue
         covered = matches_daily(item, daily_keys)
         if item["score"] < 4 and not covered:
             continue
         known_titles.add(item["title_id"])
         known_ids.add(item["id"])
+        known_urls.add(story_key)
         if covered:
             ordered.append(item)
         elif item["section"] == "latest":
             latest.append(item)
-        elif item["section"] == "reading" and published_ids.isdisjoint((item["id"], item["title_id"])):
+        elif item["section"] == "reading" and published_ids.isdisjoint((item["id"], item["title_id"], story_key)):
             papers = curated if item["source"] == DAIR_AI_PAPERS.name else popular
             papers.append(item)
 

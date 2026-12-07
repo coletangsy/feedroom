@@ -50,16 +50,16 @@ class CardPreviewTests(TestCase):
         self.assertEqual(draft.cards[0].source_url, story["url"])
         self.assertNotIn("第一句", draft.text)
 
-    def test_card_summary_validation_retries_cross_event_figures_and_extra_sentences(self):
+    def test_card_summary_validation_retries_malformed_summaries(self):
         stories = daily_stories(2)
         stories[0]["summary_or_snippet"] = "The first model achieves 72% accuracy."
         stories[1]["summary_or_snippet"] = "The second model achieves 95% accuracy."
         valid_item = {**editorial(HEADLINES[0])["items"][0], "summary": "模型準確率有 72%。"}
-        for wrong in ("準確率有 95%。", "第一句。第二句。第三句。"):
+        for wrong in ("not a Cantonese sentence", "第一句。第二句。第三句。"):
             with (self.subTest(summary=wrong),
                   patch("feedroom.writer.complete_json", side_effect=[
                       {"items": [{**valid_item, "summary": wrong}]},
-                      {"E1": valid_item["summary"]} if "95%" in wrong else {"items": [valid_item]},
+                      {"items": [valid_item]},
                   ]) as model):
                 draft = write_draft(collected(*stories), set(), include_cards=True)
                 self.assertEqual(model.call_count, 2)

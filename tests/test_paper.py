@@ -150,14 +150,17 @@ class DailyPaperTests(TestCase):
         self.assertEqual(self.complete.call_count, 6)
         self.refresh.assert_not_called()
 
-    def test_writer_gets_only_original_abstract_and_revises_unsupported_claim(self):
+    def test_writer_gets_only_original_abstract_without_numeric_token_validation(self):
         original = paper()
-        self.complete.side_effect = [{"summary": "研究報告提升咗99%。"}, {"summary": SUMMARY}]
+        self.page.return_value = b'''<blockquote class="abstract mathjax"><span class="descriptor">Abstract:</span>
+The evaluation covered 35K users and measured reusable representations.
+</blockquote><div>Unrelated claim: 99% improvement.</div>'''
+        self.complete.return_value = {"summary": "研究報告涵蓋咗3.5萬名用戶。"}
         draft = select_paper(None, Mock(return_value=collection(original)), set(), day=DAY)["draft"]
+        self.assertIn("35K", self.complete.call_args.args[1]["abstract"])
         self.assertNotIn("99", self.complete.call_args.args[1]["abstract"])
-        self.assertIn("figures", self.complete.call_args.args[2])
-        self.assertIn("99%", self.complete.call_args.args[2])
-        self.assertEqual(draft.text.splitlines(), [f"{DAY} | 今日讀一篇", "", original["title"], SUMMARY])
+        self.assertEqual(self.complete.call_count, 1)
+        self.assertEqual(draft.text.splitlines(), [f"{DAY} | 今日讀一篇", "", original["title"], "研究報告涵蓋咗3.5萬名用戶。"])
         self.assertNotIn(original["url"], draft.text)
         self.assertLessEqual(thread_length(draft.text), 500)
 

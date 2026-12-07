@@ -4,11 +4,11 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 
 ## Threads 帖文與範例
 
-| 帖文 | 香港時間 | 讀者會看到甚麼 |
-| --- | --- | --- |
-| [每日 AI 摘要](#每日-ai-摘要) | 每日 09:30 | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
-| [今日讀一篇](#今日讀一篇) | 每週四 15:00 | 一篇 arXiv 論文同兩行文字；原文連結在回覆 |
-| [一週回看](#一週回看) | 週日 18:00 | 最多三則本週重點，每則一至兩張圖卡；原文連結在回覆 |
+| 帖文 | 讀者會看到甚麼 |
+| --- | --- |
+| [每日 AI 摘要](#每日-ai-摘要) | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
+| [今日讀一篇](#今日讀一篇) | 一篇 arXiv 論文同兩行文字，原文連結在回覆 |
+| [一週回看](#一週回看) | 最多三則本週重點，每則一至兩張圖卡，原文連結在回覆 |
 
 ### 每日 AI 摘要
 
@@ -77,7 +77,7 @@ https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-too
 
 ![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、週報、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
 
-本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。圖中標示的是 v00004 發版時的排程，現行時間見上表。 [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
+本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。圖中標示的是 v00004 發版時的排程。 [主機現行排程](#主機排程與發佈紀錄) · [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
 
 ## 本機 Docker
 
@@ -107,7 +107,7 @@ python -m playwright install --only-shell chromium
 feedroom preview --candidates tests/fixtures/card_candidates.json --cards-dir build/cards-fixture
 ```
 
-來源模式摘錄來源摘要的首一至兩句完整句子。加上 `--editorial` 可用 OpenRouter 撰寫有來源支持的粵語標題及一至兩句圖卡摘要。每則編輯標題保留開頭的主要消息，最多 40 字元，補充細節放在圖卡摘要。如圖卡欠摘要或摘要的數字缺乏來源支持，程式會用餘下的寫稿機會，按該卡原有標題和主要來源補寫。整份日更最多呼叫模型三次。最終仍欠摘要的卡會保留標題，發佈紀錄會記下原因。
+來源模式摘錄來源摘要的首一至兩句完整句子。加上 `--editorial` 可用 OpenRouter 撰寫有來源支持的粵語標題及一至兩句圖卡摘要。每則編輯標題最多 40 字元。內容不合格式時，程式會重試整份草稿，日更最多呼叫模型三次。最後一稿只保留合格消息，一則也可發出，零則則跳過。圖卡摘要可留空。已通過的日更草稿若仍有寫稿額度，可補寫空白摘要，最後仍欠摘要的圖卡會保留標題。
 
 Docker 的 `cards` target 隨附 Chromium 和 Noto CJK 字型。以下使用同一份五則消息的 fixture，並將圖檔寫入本機 `build/`。 [Playwright Docker 文件](https://playwright.dev/python/docs/docker)
 
@@ -124,7 +124,7 @@ docker run --rm --init --ipc=host --network none \
 
 `weekly-preview` 以香港時間週一 00:00 至指定截稿時間試排選題。SQLite 紀錄中，實際在期內發佈的日更可以納入，原文早於本週亦可。週報最多三則，其中最多一則可從本週發佈的原文補選。只有日期的來源按香港日曆日比較。缺少 Threads 發佈時間的舊紀錄視為時間未確認。Hacker News 提交時間及 TLDR、DAIR.AI 的週刊日期均無法確認原文日期。
 
-每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文列出標題，原文網址在回覆。標題和回覆各自要放進 500 字元內，並按重要性保留可容納的故事。
+每則故事用一至兩張淡灰綠圖卡。同一故事的圖卡共用主標題和字級，第二張直接補上機制、評測條件或限制。標題和圖卡內容以每則所連結的原文為依據。帖文列出標題，原文網址在回覆。標題和回覆各自要放進 500 字元內，並按重要性保留可容納的故事。週報最多撰稿兩次，最後一稿只保留合格消息。第二張卡可省略，若填寫了不合格式的內容，該則消息也會略過。
 
 設定 `OPENROUTER_API_KEY`、`OPENROUTER_MODEL` 及 `THREADS_ACCOUNT_ID` 後，可用下列指令生成草稿。`--daily-journal` 可指定現有 SQLite 紀錄，CLI 以唯讀模式開啟。加上 `--candidates` 可重播既有的 `feedroom collect` JSON，並補讀清單缺少的已發佈日更原文。需要圖卡時提供新的 `--cards-dir`。
 
@@ -153,7 +153,7 @@ docker compose --profile cards build feedroom-cards
 docker compose --profile cards run --rm feedroom-cards publish --with-cards
 ```
 
-兩種日更發佈方式共用同一時段的紀錄。同一香港日期已發佈日更時，指令回傳 `already_published`。Mac 的日更排程使用 `feedroom-cards publish --with-cards`，純文字發佈則用 `feedroom publish`。圖卡指令可以重用已確認的圖片容器，繼續未完成的輪播。若 Threads 將已保存的貼文容器標為 `ERROR` 或 `EXPIRED`，須先核對當日發佈紀錄。
+兩種日更發佈方式共用同一時段的紀錄。同一香港日期已發佈日更時，指令回傳 `already_published`。Mac 的日更排程使用 `feedroom-cards publish --with-cards`，純文字發佈則用 `feedroom publish`。圖卡指令可以重用已確認的圖片容器，繼續未完成的輪播。若重跑時確認較早日期的日更已刊出，會更新紀錄後接續當日的摘要。若 Threads 將已保存的貼文容器標為 `ERROR` 或 `EXPIRED`，須先核對當日發佈紀錄。
 
 ### Threads 帳戶與試帖
 
@@ -178,7 +178,7 @@ docker compose --env-file .env build feedroom
 docker compose --env-file .env run --rm feedroom paper-preview
 ```
 
-Mac 每週四 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publish`，與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。
+論文帖與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。arXiv 的不同版本網址視為同一篇論文，帖文回覆沿用入選的原文網址。 [主機排程](#主機排程與發佈紀錄)
 
 ### 主機排程與發佈紀錄
 
@@ -197,8 +197,7 @@ Mac 每週四 15:00 HKT 透過 Compose 執行 `feedroom-cards paper-publish`，�
 ```cron
 30 1 * * * cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards publish --with-cards
 0 7 * * 4 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards paper-publish
-# 啟用週報後加入以下排程。
-# 0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards weekly-publish
+0 10 * * 0 cd "/absolute/path/to/feedroom" && "/absolute/path/to/docker" compose -p feedroom --env-file .env --profile cards run --rm --no-deps --pull never -T --interactive=false feedroom-cards weekly-publish
 ```
 
 Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳戶的 `/data/reading-<帳戶 ID>.json`。每個帳戶在同一香港日期及時段最多發佈一次。搬遷主機前先備份 volume，切換排程前先處理未確認的發佈，並確認新環境讀到同一份歷史。每個帳戶的每個時段只啟用一個觸發器。
@@ -267,7 +266,7 @@ Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳�
 
 `feedroom collect` 收集、正規化、評分和去重，並輸出 JSON。`latest` 收錄最近 36 小時的新聞、文章和 releases。`reading` 預設回看 90 日，收錄 Hugging Face Daily Papers 上至少有 100 個 upvote 的論文，並檢查 DAIR.AI 最近一期涵蓋期已完結的週刊。兩個來源的論文以 arXiv 連結去重，最多共八篇候選。清單會為合資格的 DAIR.AI 論文預留一個位置。 [Hugging Face Daily Papers API](https://huggingface.co/docs/huggingface_hub/main/en/package_reference/hf_api#huggingface_hub.HfApi.list_daily_papers) · [DAIR.AI Papers](https://academy.dair.ai/papers)
 
-撰稿前會合併同一事件的報道，並嘗試補讀已配置來源的文章正文。補讀遵守 `robots.txt`，遇到封鎖或正文太短時沿用來源摘要。OpenRouter 根據每組事件的證據撰寫短標題，程式核對事件 ID、數字、格式和字數。收集失敗的來源會記錄在 `collection_errors`，其餘來源繼續收集。
+撰稿前會合併同一事件的報道，並嘗試補讀已配置來源的文章正文。補讀遵守 `robots.txt`，遇到封鎖或正文太短時沿用來源摘要。提示詞要求 OpenRouter 根據來源撰稿，保留有依據的數字及其限定。程式核對事件 ID、格式和字數。論文的題材和研究深度關鍵字用於評分。收集失敗的來源會記錄在 `collection_errors`，其餘來源繼續收集。
 
 ### 主要研究與工程來源
 
@@ -290,8 +289,6 @@ feedroom collect > /tmp/feedroom-candidates.json
 feedroom preview --candidates /tmp/feedroom-candidates.json
 python -m unittest discover -s tests -v
 ```
-
-發佈紀錄只寫入 SQLite。若現行環境的 `.env` 設有 `FEEDROOM_R2_BUCKET`，先用目前映像把該 R2 紀錄複製到 `/data/threads.sqlite3`，再啟用這個版本。圖卡仍使用 `FEEDROOM_MEDIA_R2_*`。
 
 ## 維護文件
 

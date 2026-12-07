@@ -7,8 +7,8 @@ from datetime import datetime
 from .briefing import CardDraft, HKT, MAX_CARD_SUMMARY, MAX_POST_CHARS, assemble_draft, build_card, format_caption, thread_length
 from .evidence import ArticleReader, source_evidence, story_keys
 from .writer import (
-    UNSAFE_TEXT, EditorialError, complete_json, evidence_numbers, has_complete_sentences,
-    headline_items_schema, is_traditional_chinese, numbers, read_prompt, retry_validation, validate_headline,
+    UNSAFE_TEXT, EditorialError, complete_json, has_complete_sentences,
+    headline_items_schema, is_traditional_chinese, read_prompt, retry_validation, validate_headline,
     validate_items,
 )
 
@@ -27,7 +27,7 @@ def format_weekly_post(headlines: list[tuple[str, str]], *, cutoff: datetime, st
     return format_caption(_caption_heading(cutoff), (headline for headline, _ in headlines), limit=MAX_POST_CHARS)
 
 
-def _summary(value: object, supported_numbers: set[str], headline: str, *, label: str, required: bool = False) -> str | None:
+def _summary(value: object, headline: str, *, label: str, required: bool = False) -> str | None:
     if value is None:
         if required:
             raise EditorialError(f"Each selected weekly story needs a non-empty {label}.")
@@ -43,8 +43,6 @@ def _summary(value: object, supported_numbers: set[str], headline: str, *, label
         raise EditorialError(f"Use a single line of plain text for {label}, with no question, link or markup.")
     if not has_complete_sentences(value, 3):
         raise EditorialError(f"Use one to three complete {label} sentences, with a full stop at the end.")
-    if not numbers(value) <= supported_numbers:
-        raise EditorialError(f"Use only figures supported by the primary source for the {label}.")
     if value.rstrip("。！？.!?") == headline.rstrip("。！？.!?"):
         raise EditorialError(f"Use the {label} to add a concrete detail, or return null.")
     return value
@@ -77,7 +75,14 @@ def _prepare_groups(groups: list[tuple[list[dict], bool]], *, reader: ArticleRea
     return [prepared[index] for index in sorted(prepared)]
 
 
-def _validate(reply: dict, events: dict[str, dict], *, start: datetime, cutoff: datetime) -> CardDraft | None:
+def _validate(
+    reply: dict,
+    events: dict[str, dict],
+    *,
+    start: datetime,
+    cutoff: datetime,
+    final: bool = False,
+) -> CardDraft | None:
     items = validate_items(reply, MAX_WEEKLY_STORIES, invalid_label="weekly items", limit_label="weekly stories")
     if not items:
         return None
@@ -87,39 +92,48 @@ def _validate(reply: dict, events: dict[str, dict], *, start: datetime, cutoff: 
     supplements = 0
     post = None
     for item in items:
-        if not isinstance(item, dict) or set(item) != {"event_id", "headline", "summary", "detail"}:
-            raise EditorialError("Return event_id, headline, summary and detail for each weekly story.")
-        event_id = item["event_id"]
-        if not isinstance(event_id, str) or event_id not in events:
-            raise EditorialError("Select a weekly event ID from the supplied evidence.")
-        if event_id in seen:
-            raise EditorialError("Select each weekly event only once.")
-        seen.add(event_id)
-        event = events[event_id]
-        event_keys = {key for article in event["group"] for key in story_keys(article)}
-        if seen_keys & event_keys:
-            raise EditorialError("Do not select the same story from multiple weekly events.")
-        seen_keys.update(event_keys)
-        primary = event["primary_source"]
-        claims = {key: primary[key] for key in ("title", "snippet", "article_excerpt") if key in primary}
-        supported_numbers = evidence_numbers([claims])
-        headline = item["headline"].strip() if isinstance(item["headline"], str) else ""
-        validate_headline(headline, supported_numbers,
-                          feedback="Use a short, Traditional Chinese headline grounded in the selected event.")
-        summary = _summary(item["summary"], supported_numbers, headline, label="summary", required=True)
-        detail = _summary(item["detail"], supported_numbers, headline, label="detail")
-        if detail is not None and detail == summary:
-            raise EditorialError("Use a different concrete detail for the second weekly card, or return null.")
-        supplements += not event["daily_backed"]
+        try:
+            if not isinstance(item, dict) or set(item) != {"event_id", "headline", "summary", "detail"}:
+                raise EditorialError("Return event_id, headline, summary and detail for each weekly story.")
+            event_id = item["event_id"]
+            if not isinstance(event_id, str) or event_id not in events:
+                raise EditorialError("Select a weekly event ID from the supplied evidence.")
+            if event_id in seen:
+                raise EditorialError("Select each weekly event only once.")
+            event = events[event_id]
+            event_keys = {key for article in event["group"] for key in story_keys(article)}
+            if seen_keys & event_keys:
+                raise EditorialError("Do not select the same story from multiple weekly events.")
+            headline = item["headline"].strip() if isinstance(item["headline"], str) else ""
+            validate_headline(headline, feedback="Use a short, Traditional Chinese headline grounded in the selected event.")
+            summary = _summary(item["summary"], headline, label="summary", required=True)
+            detail = _summary(item["detail"], headline, label="detail")
+            if detail is not None and detail == summary:
+                raise EditorialError("Use a different concrete detail for the second weekly card, or return null.")
+        except EditorialError:
+            if not final:
+                raise
+            continue
+
+        is_supplement = not event["daily_backed"]
+        if is_supplement and supplements >= 1:
+            if final:
+                continue
+            raise EditorialError("Select at most one story outside the daily publication base.")
         proposed = [*captions, (headline, event["primary"]["url"])]
         caption = format_weekly_post(proposed, cutoff=cutoff, start=start)
-        if caption is not None and thread_length("\n".join(url for _, url in proposed)) <= MAX_POST_CHARS:
+        fits = caption is not None and thread_length("\n".join(url for _, url in proposed)) <= MAX_POST_CHARS
+        if fits or not final:
+            seen.add(event_id)
+            seen_keys.update(event_keys)
+            supplements += is_supplement
+        if fits:
             included.append((event, headline, summary, detail))
             captions, post = proposed, caption
 
-    if supplements > 1:
-        raise EditorialError("Select at most one story outside the daily publication base.")
     if post is None:
+        if final:
+            return None
         raise EditorialError("Choose fewer stories so the caption and the source-link reply both fit.")
 
     sources = [(event["primary"], event["group"]) for event, *_ in included]
@@ -148,7 +162,7 @@ def write_weekly_draft(
     }
     return retry_validation(
         lambda feedback: _complete_weekly(payload, feedback),
-        lambda reply, _final: _validate(reply, events, start=start, cutoff=cutoff),
+        lambda reply, final: _validate(reply, events, start=start, cutoff=cutoff, final=final),
         attempts=2,
         failure="Weekly draft failed validation.",
     )

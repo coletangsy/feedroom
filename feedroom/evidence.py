@@ -10,31 +10,18 @@ from urllib.robotparser import RobotFileParser
 
 from trafilatura import extract
 
-from .collector import DAIR_AI_PAPERS, FEEDS, USER_AGENT, is_article_url, item_id, title_id
+from .collector import (
+    DAIR_AI_PAPERS, FEEDS, USER_AGENT, arxiv_story_key, is_article_url, item_id, title_id, url_story_key,
+)
 from .http import NoRedirect
 
 ARTICLE_HOSTS = {urlsplit(feed.url).hostname for feed in (*FEEDS, DAIR_AI_PAPERS)} | {"arxiv.org"}
 STOP_WORDS = {"about", "after", "from", "into", "more", "that", "their", "this", "what", "when", "with", "will", "your"}
 URL_TEXT = re.compile(r"(?:https?://|www\.)[^\s<>]+", re.IGNORECASE)
-ARXIV_PATH = re.compile(r"/(?:abs|pdf|html)/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?(?:\.pdf)?/?")
-
-
-def arxiv_story_key(url: str) -> str | None:
-    try:
-        address = urlsplit(url)
-    except ValueError:
-        return None
-    if address.scheme in {"http", "https"} and address.netloc.lower() in {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}:
-        if match := ARXIV_PATH.fullmatch(address.path):
-            return item_id(f"https://arxiv.org/abs/{match[1]}", "")
-    return None
 
 
 def story_keys(item: dict) -> set[str]:
-    keys = {item["id"], title_id(item["title"])}
-    if key := arxiv_story_key(item["url"]):
-        keys.add(key)
-    return keys
+    return {item["id"], title_id(item["title"]), url_story_key(item["url"])}
 
 
 def group_stories(candidates: list[dict]) -> list[list[dict]]:
@@ -43,10 +30,12 @@ def group_stories(candidates: list[dict]) -> list[list[dict]]:
         title, url = item["title"], item["url"]
         if item["section"] not in {"latest", "reading"} or not is_article_url(url) or item["id"] != item_id(url, title):
             continue
+        paper_key = arxiv_story_key(url)
         words = set(re.findall(r"[a-z0-9][a-z0-9.-]{2,}", title.lower())) - STOP_WORDS
         for group in groups:
             if item["section"] == group[0][0]["section"] and any(
-                url == other["url"] or (len(words & tokens) >= 3 and len(words & tokens) / len(words | tokens) >= 0.7)
+                url == other["url"] or (paper_key and paper_key == arxiv_story_key(other["url"]))
+                or (len(words & tokens) >= 3 and len(words & tokens) / len(words | tokens) >= 0.7)
                 for other, tokens in group
             ):
                 break
