@@ -21,10 +21,14 @@ FROM base AS cards
 
 USER root
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# Cards run in Chromium's headless shell and use Noto Sans CJK for Chinese.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libatomic1 fonts-noto-cjk \
     && pip install --no-cache-dir '.[cards]' \
     && python -m playwright install --with-deps --only-shell chromium \
+    && apt-get purge -y --auto-remove xvfb xfonts-scalable fonts-ipafont-gothic fonts-wqy-zenhei \
+    && rm /usr/share/fonts/opentype/noto/NotoSerifCJK-*.ttc \
+    && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*
 USER feedroom
 
