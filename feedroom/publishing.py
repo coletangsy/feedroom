@@ -264,7 +264,10 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
                     save_root_awaiting_reply(journal, threads, pending, post_id)
                     continue
                 record_publication(journal, threads, pending, post_id)
-                if pending == post_key or (slot == "daily" and ":" not in pending):
+                # A confirmed earlier daily can be cleared before preparing today's post.
+                if pending == post_key or (
+                    slot == "daily" and ":" not in pending and pending >= day
+                ):
                     return {"status": "reconciled", "day": pending.partition(":")[0], "post_id": post_id}
             elif status in {"ERROR", "EXPIRED"}:
                 saved = _update_post(journal, posts, pending, revision, status="failed", reason=status)

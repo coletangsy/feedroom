@@ -112,7 +112,7 @@ def write_paper(item: dict, keys: set[str], abstract: str, *, day: str) -> Draft
     def validate(reply, _final):
         if not isinstance(reply, dict) or set(reply) != {"summary"} or not isinstance(reply["summary"], str):
             raise EditorialError("Return a required summary in the requested JSON format.")
-        summary = validate_summary(reply["summary"], {"abstract": abstract}, item["title"])
+        summary = validate_summary(reply["summary"], item["title"])
         text = paper_text(day, item["title"], summary)
         if thread_length(text) > MAX_POST_CHARS:
             raise EditorialError("Shorten the summary so the entire post fits within 500 characters.")

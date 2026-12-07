@@ -352,7 +352,7 @@ class PublishingTests(unittest.TestCase):
         self.threads.publication_time = Mock(return_value="2026-11-19T17:02:00+00:00")
         reconciled = self._deliver(collect, NOW + timedelta(days=1))
 
-        self.assertEqual(reconciled, {"status": "reconciled", "day": DAY, "post_id": "33"})
+        self.assertEqual(reconciled, {"status": "no_story", "day": "2026-11-21", "collection_errors": []})
         self.threads.status.assert_called_with("22")
         self.threads.find_post.assert_called_once_with(
             f"{DAY} | 每日 AI 摘要\n\n- {original['title']}", str(int(NOW.timestamp())), link_attachment=None,
@@ -361,7 +361,33 @@ class PublishingTests(unittest.TestCase):
         (posts, _) = self.journal.read()
         self.assertEqual(posts[DAY]["post_id"], "33")
         self.assertEqual(posts[DAY]["published_at"], "2026-11-19T17:02:00+00:00")
+        self.assertEqual(posts[DAY]["status"], "published")
+        self.assertEqual(collect.call_count, 2)
+
+    def test_prior_day_reconciliation_continues_with_current_daily_post(self):
+        previous_day = "2026-11-19"
+        previous_post = {
+            "status": "publishing",
+            "container_id": "old-container",
+            "text": "2026-11-19 | 每日 AI 摘要\n\n- Yesterday's model research",
+            "prepared_at": "1763552400",
+        }
+        self._save_posts({previous_day: previous_post})
+        self.threads.status.side_effect = ["PUBLISHED", "FINISHED"]
+        self.threads.find_post.return_value = "old-post"
+        current = story("Today's model research")
+        collect = Mock(return_value=result(current))
+
+        published = self._deliver(collect)
+
+        self.assertEqual(published["status"], "published")
+        self.assertEqual(published["day"], DAY)
+        self.assertEqual(self.journal.read()[0][previous_day]["status"], "published")
+        self.assertEqual(self.journal.read()[0][previous_day]["post_id"], "old-post")
+        self.assertEqual(self.journal.read()[0][DAY]["status"], "published")
         collect.assert_called_once()
+        self.threads.find_post.assert_called_once()
+        self.threads.publish.assert_called_once_with("22")
 
     def test_reconciles_legacy_journal_entries(self):
         cases = (

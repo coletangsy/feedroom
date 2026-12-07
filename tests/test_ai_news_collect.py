@@ -17,6 +17,7 @@ from feedroom.collector import (
     score_reading_item,
     tldr_entries,
     tldr_issue_entries,
+    url_story_key,
 )
 
 
@@ -144,6 +145,33 @@ class NewsCollectorTests(unittest.TestCase):
         ]
         result = self.collect_with(entries)
         self.assertEqual(len(result["candidates"]), 1)
+
+    def test_overlapping_arxiv_versions_deduplicate_with_different_titles(self):
+        published = datetime.now(UTC).isoformat()
+        entries = [
+            {"title": "AI research report", "url": "https://arxiv.org/abs/2611.00001v2",
+             "summary": "Research findings.", "published_at": published},
+            {"title": "New AI research findings", "url": "https://arxiv.org/abs/2611.00001",
+             "summary": "Research findings.", "published_at": published},
+        ]
+
+        result = self.collect_with(entries)
+
+        self.assertEqual(len(result["candidates"]), 1)
+
+    def test_published_arxiv_version_excludes_alias_from_reading_shortlist(self):
+        now = datetime(2026, 11, 20, tzinfo=UTC)
+        paper = {"paper": {
+            "id": "2611.00001", "title": "Research on model inference",
+            "summary": "Research findings.", "publishedAt": "2026-11-01", "upvotes": 120,
+        }}
+
+        result = self.collect_with(
+            [], paper_response=json.dumps([paper]).encode(), as_of=now,
+            published_ids={url_story_key("https://arxiv.org/abs/2611.00001v2")},
+        )
+
+        self.assertEqual(result["candidates"], [])
 
     def test_technical_reading_accepts_data_engineering_but_not_company_news(self):
         url = "https://example.com/article"

@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 from .briefing import HKT
 from .collector import (
-    COVERAGE_SOURCES, DAILY_PAPERS, canonical_url, in_weekly_window, is_article_url, item_id,
+    COVERAGE_SOURCES, DAILY_PAPERS, canonical_url, in_weekly_window, is_article_url, item_id, url_story_key,
     matches_daily, title_id,
 )
 from .evidence import ARTICLE_HOSTS, group_stories
@@ -63,7 +63,7 @@ def daily_story_references(posts: dict, start: datetime, cutoff: datetime) -> tu
             related = []
         keys.update(key for key in [post.get("candidate_id"), post.get("title_id"), *related]
                     if isinstance(key, str) and key)
-    keys.update(item_id(url, "") for url in links)
+    keys.update(url_story_key(url) for url in links)
     return keys, links
 
 
@@ -90,9 +90,14 @@ def weekly_groups(
             supplements_by_source[group[0]["source"]] = (group, False)
     if listed_daily_links is None:
         listed_daily_links = {item["url"] for item in candidates if has_original_source(item) and from_daily(item)}
-    for url in sorted(links.difference(listed_daily_links)):
+    matched_keys = {url_story_key(url) for url in listed_daily_links}
+    for url in sorted(links):
+        story_key = url_story_key(url)
+        if story_key in matched_keys:
+            continue
         address = urlsplit(url)
         if address.scheme == "https" and address.netloc in ARTICLE_HOSTS:
+            matched_keys.add(story_key)
             # The writer must retrieve original article text for these links.
             daily.append(([{
                 "url": url, "id": item_id(url, ""), "title": url, "title_id": title_id(url),

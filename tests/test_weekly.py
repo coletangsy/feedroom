@@ -11,7 +11,7 @@ from cli_support import cli_json
 from feedroom.briefing import CardDraft, build_card, select_draft
 from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, DAIR_AI_PAPERS, TLDR_AI_FEED, Feed, candidate, collect, item_id
-from feedroom.evidence import ArticleReader
+from feedroom.evidence import ArticleReader, group_stories
 from feedroom.journal import LocalJournal
 from feedroom.publishing import deliver
 from feedroom.threads import Threads, ThreadsError
@@ -63,6 +63,56 @@ class WeeklyInputsTests(TestCase):
         groups = weekly_groups([failed, by_url, by_id, late, unknown], posts, *WEEK)
         self.assertEqual({group[0]["id"]: daily for group, daily in groups}, {
             by_url["id"]: True, by_id["id"]: True, failed["id"]: False, late["id"]: False, unknown["id"]: False,
+        })
+
+    def test_versioned_arxiv_alias_matches_daily_record_without_fetch_fallback(self):
+        current = candidate(
+            DAILY_PAPERS, "Updated paper title", "https://arxiv.org/abs/2611.00001",
+            "2026-11-01", "Research on model inference.", 8, section="reading", upvotes=120,
+        )
+        posts = {
+            "2026-11-20": {
+                "status": "published",
+                "published_at": "2026-11-20T09:00:00+08:00",
+                "source_urls": ["https://arxiv.org/abs/2611.00001v2"],
+            },
+        }
+
+        self.assertEqual(weekly_groups([current], posts, *WEEK), [([current], True)])
+
+    def test_versioned_arxiv_journal_links_create_one_deterministic_fallback(self):
+        posts = {
+            "2026-11-20": {
+                "status": "published",
+                "published_at": "2026-11-20T09:00:00+08:00",
+                "source_urls": [
+                    "https://arxiv.org/abs/2611.00001v2",
+                    "https://arxiv.org/abs/2611.00001",
+                ],
+            },
+        }
+
+        groups = weekly_groups([], posts, *WEEK)
+
+        self.assertEqual(len(groups), 1)
+        self.assertTrue(groups[0][1])
+        self.assertEqual(groups[0][0][0]["url"], "https://arxiv.org/abs/2611.00001")
+
+    def test_versioned_arxiv_aliases_share_one_story_group(self):
+        original = candidate(
+            DAILY_PAPERS, "Original paper title", "https://arxiv.org/abs/2611.00001",
+            "2026-11-01", "Research on model inference.", 8, section="reading", upvotes=120,
+        )
+        revised = candidate(
+            DAILY_PAPERS, "Revised paper title", "https://arxiv.org/abs/2611.00001v2",
+            "2026-11-01", "Research on model inference.", 8, section="reading", upvotes=120,
+        )
+
+        groups = group_stories([original, revised])
+
+        self.assertEqual(len(groups), 1)
+        self.assertEqual({item["url"] for item in groups[0]}, {
+            "https://arxiv.org/abs/2611.00001", "https://arxiv.org/abs/2611.00001v2",
         })
 
     def test_weekly_replay_requires_original_publication_date_for_aggregated_articles(self):
