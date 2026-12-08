@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Document the GitHub issue tracking and closure workflow.
+
 ## [v00007] - 2026-12-07
 
 ### Changed
