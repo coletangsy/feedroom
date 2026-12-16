@@ -299,3 +299,7 @@ python -m unittest discover -s tests -v
 - [專案指引](AGENTS.md)
 - [架構與發佈流程](ARCHITECTURE.md)
 - [變更紀錄](CHANGELOG.md)
+
+## Repository language
+
+Write contributor documentation, code comments, issues, commit messages, pull requests and reviews in English. Write the daily digest in Cantonese and preserve the language of source headlines. Check new and edited content against the [language rules](AGENTS.md#repository-language) before opening a pull request.
