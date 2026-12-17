@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v00008] - 2026-12-17
+
 ### Changed
 
 - Added English contribution guidelines, issue and PR templates, and automatic owner assignment for new issues and same-repository PRs.
