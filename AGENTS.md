@@ -33,3 +33,33 @@ Use `feedroom collect` to inspect candidate JSON, `feedroom preview` for a sourc
 - [ARCHITECTURE.md](ARCHITECTURE.md) describes collection, editorial validation, publication, and recovery.
 - [CHANGELOG.md](CHANGELOG.md) records delivered behavior and documentation changes.
 - Update `ARCHITECTURE.md` when sources, candidate fields, selection limits, scheduling, delivery permissions, or seen-state handling changes. Update `CHANGELOG.md` for user-visible or workflow-significant changes.
+
+## Repository language
+
+Use Hong Kong Traditional Chinese for conversation unless the user requests another language.
+
+Always write repository guidance, technical documentation, file and branch names, code identifiers, comments, changelogs, templates, test descriptions, issues, commit messages, pull requests and reviews in English.
+
+Write the daily digest in Cantonese and preserve the language of source headlines. Preserve exact quotations, source data and externally defined identifiers when accuracy depends on the original wording. Write any accompanying explanation in English.
+
+## GitHub issue tracking
+
+Follow the user's authorization for each action. These instructions do not authorize commits, remote changes, merges or deployments.
+
+1. Read the README, relevant code, tests and local instructions. Check `git status --short --branch` and verify the remote, account and default branch.
+2. Before branching, confirm the issue and its acceptance criteria. Reuse the matching open issue or create one with [the task template](.github/ISSUE_TEMPLATE/task.md). Record the expected behavior, acceptance criteria and verification steps.
+3. Verify the personal repository owner is assigned to each related issue. The [assignment workflow](.github/workflows/assign-owner.yml) covers new issues and same-repository PRs. Add the owner if missing, preserving other assignees. If a required write lacks authorization, prepare the draft and identify the remaining action.
+
+### Work on a feature branch
+
+1. Start current-release work from the latest remote `release/vXXXXX` branch. Use a short-lived task branch such as `chore/42-update-guidance`. Keep edits off integration and default branches.
+2. For work that will resolve the issue on merge, use **Development → Create a branch** on the issue and check out that branch locally. Verify the link. For release-branch PRs and partial work, use an unlinked task branch so the issue can stay open.
+3. Keep the diff focused. Preserve unrelated edits and exclude credentials, local settings and private data. Add a focused check for changed behavior, run the applicable project checks and review both staged and unstaged diffs.
+
+### Open and verify the pull request
+
+1. Open a PR against the same release branch for current-release work. Reserve the default branch for the release PR after acceptance. Use the [PR template](.github/pull_request_template.md), include test evidence and remaining risks, and verify the owner is assigned to the PR.
+2. Put one `Closes #42` line per completed issue in the PR body when merging into the default branch meets all acceptance criteria. Replace the example number and remove any unused placeholder.
+3. Use `Refs` followed by the plain issue URL for partial work, integration PRs or pending release, deployment or acceptance checks. Verify the PR's Development section lists only issues intended to close. Check for automatic links from branches and closing keywords in commits.
+4. After merge, verify the merge SHA, issue states and closure reasons. For merges to `main`, check the [cleanup run](.github/workflows/delete-merged-branch.yml) and follow the post-merge procedure above. For release-branch PRs, report that the default-branch cleanup does not run.
+5. Report what was verified locally, on GitHub and in any deployed environment separately. Record the PR and required acceptance evidence on the issue. Close it as `completed` only after every criterion passes. Otherwise leave it open with the next step.

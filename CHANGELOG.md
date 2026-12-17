@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v00008] - 2026-12-17
+
+### Changed
+
+- Added English contribution guidelines, issue and PR templates, and automatic owner assignment for new issues and same-repository PRs.
+- Document the GitHub issue tracking and closure workflow.
+
 ## [v00007] - 2026-12-07
 
 ### Changed
