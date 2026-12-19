@@ -82,10 +82,10 @@ def thread_length(text: str) -> int:
 
 def daily_draft(group: list[dict], headline: str, *, body: str | None = None,
                 include_cards: bool = False, summary: str | None = None,
-                reason: str | None = None) -> Draft:
+                reason: str | None = None, card_headline: str | None = None) -> Draft:
     article = group[0]
     text = f"{headline}\n\n{body}" if body else headline
-    cards = (build_card(headline, article, summary, reason),) if include_cards else ()
+    cards = (build_card(card_headline or headline, article, summary, reason),) if include_cards else ()
     return assemble_draft(text, [(article, group)], title_id(article["title"]), cards, made_with_ai=body is not None)
 
 
