@@ -42,7 +42,7 @@ The `latest` lane uses a 36-hour window. The `reading` lane looks back 90 days f
 
 The writer loads `feedroom/prompts/threads.v1.md` and receives up to twelve event groups with bounded excerpts. It selects at most one event ID, writes a Hong Kong Cantonese opening of up to 40 characters and adds one to four sentences of practical context. A relevant question is optional. The prompt requires supported figures, attribution and qualifiers. Validation checks the ID, caption format and weighted 500-character limit. The writer can retry with feedback within three calls. An empty selection or invalid final story skips publication.
 
-Source previews select the first eligible original title within the same post limit. Both modes exclude used groups and retain only the selected source URL and its group identifiers. The Hong Kong date remains the daily journal key. Recovery uses saved captions and cards, including historical multi-story posts.
+Source previews select the first eligible original title within the same post limit. Both modes exclude used groups and retain only the selected source URL and its group identifiers. The Hong Kong date remains the daily journal key. Recovery preserves the original edition label for interrupted daily roundups identified by their dated caption or multiple cards.
 
 ## Card previews
 

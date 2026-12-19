@@ -6,6 +6,7 @@ from http.client import IncompleteRead
 import importlib.util
 import io
 import json
+import subprocess
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
@@ -255,8 +256,10 @@ class PublishingTests(unittest.TestCase):
         self.threads.create_image.side_effect = ("54", "13")
         self.threads.create_carousel.return_value = "22"
 
-        published = self._deliver(lambda _: result(lead, other), write=legacy_card_draft,
-                                  media=R2Media(s3, "cards"))
+        with patch("feedroom.card_render.run", wraps=subprocess.run) as render_text:
+            published = self._deliver(lambda _: result(lead, other), write=legacy_card_draft,
+                                      media=R2Media(s3, "cards"))
+        self.assertEqual(sum("--text=每日 AI 摘要" in req.args[0] for req in render_text.call_args_list), 2)
 
         self.assertEqual(published["status"], "published")
         writes = [request.kwargs for request in s3.put_object.call_args_list]
@@ -267,12 +270,20 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual([request.args[0] for request in self.threads.create_image.call_args_list], list(urls))
         self.threads.publish.assert_called_once_with("22")
 
+    def test_saved_single_roundup_uses_legacy_layout(self):
+        lead, _, media, urls, write = self._card_batch(("54",))
+        media.upload.return_value = urls[:1]
+        with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"),)) as render:
+            self._deliver(lambda _: result(lead), write=write, media=media)
+        self.assertTrue(render.call_args.kwargs["legacy_daily"])
+        self.threads.create_carousel.assert_not_called()
+
     def test_carousel_retry_reuses_confirmed_image_children(self):
         first, second, media, urls, write = self._card_batch(("54", ThreadsError("Second image unavailable"), "13"))
         collect = Mock(return_value=result(first, second))
         self.threads.create_carousel.return_value = "22"
 
-        with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))):
+        with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))) as render:
             with self.assertRaisesRegex(ThreadsError, "Second image unavailable"):
                 self._deliver(collect, write=write, media=media)
             saved, revision = self.journal.read()
@@ -283,6 +294,7 @@ class PublishingTests(unittest.TestCase):
             self.assertTrue(self.journal.write(saved, revision))
             self.threads.publish.assert_not_called()
             published = self._deliver(collect, write=write, media=media)
+            self.assertTrue(render.call_args.kwargs["legacy_daily"])
 
         self.assertEqual(published["status"], "published")
         self.assertEqual([request.args[0] for request in self.threads.create_image.call_args_list], [urls[0], urls[1], urls[1]])
