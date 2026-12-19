@@ -2,6 +2,12 @@
 
 Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵語發佈到 Threads。三種帖文共用 `AI Threads` 主題標籤。 [AI Threads 主題](https://www.threads.com/search/?q=aithreads&serp_type=tags&hl=zh-hk) · [Threads 主題標籤](https://developers.facebook.com/documentation/threads/posts#topic-tags)
 
+## Threads Insights
+
+From the repository root, run `python3 -m feedroom.insights` or ask Codex to use [`$feedroom-insights`](.agents/skills/feedroom-insights/SKILL.md). Python 3.11+ and the standard library are sufficient. Use the configured account's `THREADS_ACCOUNT_ID` and `THREADS_ACCESS_TOKEN` in the environment or plain assignments in the local `.env`. The token needs profile and post access, `threads_manage_insights` and permission to read replies for attribution.
+
+Each run prints a new private directory under ignored `build/insights/`. Keep its `report.md`, `posts.csv` and `account-views.csv` local. CSV text starting with a spreadsheet formula marker has a protective apostrophe. The report compares the last two seven-day groups by API period end and ranks posts by lifetime views. Its header comparison excludes posts less than 24 hours old. These snapshots cannot reconstruct views at exactly 24 hours.
+
 ## Threads 帖文與範例
 
 | 帖文 | 讀者會看到甚麼 |
