@@ -424,6 +424,24 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(posts[DAY]["status"], "published")
         self.assertEqual(collect.call_count, 2)
 
+    def test_failed_root_stops_only_the_matching_slot(self):
+        for key in (DAY, f"{DAY}:paper", f"{DAY}:weekly"):
+            with self.subTest(key=key):
+                self.journal = LocalJournal(self.path, key)
+                self._save_posts({key: {"status": "publishing", "container_id": "old"}})
+                self.threads.status.return_value = "EXPIRED"
+                collect = Mock(return_value=result())
+                if key == DAY:
+                    with self.assertRaisesRegex(ThreadsError, f"Threads container for {DAY} ended in EXPIRED"):
+                        self._deliver(collect)
+                    collect.assert_not_called()
+                else:
+                    self.assertEqual(self._deliver(collect)["status"], "no_story")
+                    collect.assert_called_once_with(set())
+                saved = self.journal.read()[0][key]
+                self.assertEqual((saved["status"], saved["reason"]), ("failed", "EXPIRED"))
+                self.threads.publish.assert_not_called()
+
     def test_prior_day_reconciliation_continues_with_current_daily_post(self):
         previous_day = "2026-11-19"
         previous_post = {
