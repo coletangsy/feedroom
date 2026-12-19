@@ -18,7 +18,7 @@ Each run prints a new private directory under ignored `build/insights/`. Keep it
 
 ### Daily story
 
-The morning post opens with one concrete finding and explains its relevance in conversational Hong Kong Cantonese. It can end with a specific question. The run date stays in the journal. The caption has no date header, edition label or bullet list. The card retains the opening, attribution and any supported source date. If no event qualifies, the run skips publication.
+The morning post opens with one concrete finding and explains its relevance in conversational Hong Kong Cantonese. It can end with a specific question. The run date stays in the journal. The caption has no date header, edition label or bullet list. The editorial card has its own two-line title. A dark lead introduces the topic and a terracotta line highlights the finding or question. The footer credits the source and shows its publication date when known. If no event qualifies, the run skips publication.
 
 Example based on the fictional [preview fixture](tests/fixtures/card_candidates.json):
 
@@ -94,7 +94,7 @@ docker compose run --rm feedroom preview --editorial
 
 ### 圖卡預覽
 
-`preview --cards-dir` writes one 1080 × 1350 PNG named `01.png` to a new directory. The JSON includes the caption in `draft.text`, the selected source in `draft.source_urls`, the card and attribution in `draft.cards`, and the path in `card_images`.
+`preview --cards-dir` writes one 1080 × 1350 PNG named `01.png` to a new directory. Use `--editorial` for the two-line highlight layout. The source-only preview keeps the original title and layout. The JSON includes the caption in `draft.text`, the selected source in `draft.source_urls`, the card and attribution in `draft.cards`, and the path in `card_images`.
 
 在本機以 Python 重播時，先安裝 Fontconfig、提供 `pango-view` 的 Pango 工具，以及 Noto Sans CJK HK 字型。
 

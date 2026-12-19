@@ -7,14 +7,14 @@ from cli_support import cli_json
 from feedroom.briefing import select_draft
 from feedroom.cli import main
 from feedroom.writer import EditorialError, write_draft
-from test_writer import HEADLINES, collected, daily_stories, editorial
+from test_writer import CARD_LINES, HEADLINES, collected, daily_stories, editorial
 
 
 class CardPreviewTests(TestCase):
     def test_one_edited_item_shares_text_card_and_png_content(self):
         stories = daily_stories(3)
         reply = {
-            "items": [{"event_id": "E2", "headline": HEADLINES[1],
+            "items": [{**CARD_LINES, "event_id": "E2", "headline": HEADLINES[1],
                        "body": "研究介紹呢項技術嘅實際做法。",
                        "summary": "研究介紹呢項技術嘅做法。"}],
         }
@@ -29,12 +29,12 @@ class CardPreviewTests(TestCase):
         journal.assert_not_called()
         draft = response["draft"]
         self.assertEqual(draft["text"].splitlines(), [HEADLINES[1], "", "研究介紹呢項技術嘅實際做法。"])
-        self.assertEqual([card["headline"] for card in draft["cards"]], [HEADLINES[1]])
+        self.assertEqual([card["headline"] for card in draft["cards"]], ["模型評測\n準確率有幾高？"])
         self.assertEqual([card["source_url"] for card in draft["cards"]], [stories[1]["url"]])
         self.assertEqual([card["summary"] for card in draft["cards"]], [reply["items"][0]["summary"]])
         self.assertEqual(response["card_images"], list(map(str, images)))
         rendered_cards, rendered_dir = render.call_args.args
-        self.assertEqual([card.headline for card in rendered_cards], [HEADLINES[1]])
+        self.assertEqual([card.headline for card in rendered_cards], ["模型評測\n準確率有幾高？"])
         self.assertEqual(rendered_dir, output_dir)
 
     def test_source_preview_limits_excerpts_and_preserves_missing_article_date(self):
@@ -50,7 +50,7 @@ class CardPreviewTests(TestCase):
         stories = daily_stories(2)
         stories[0]["summary_or_snippet"] = "The first model achieves 72% accuracy."
         stories[1]["summary_or_snippet"] = "The second model achieves 95% accuracy."
-        valid_item = {**editorial(HEADLINES[0])["items"][0], "summary": "模型準確率有 72%。"}
+        valid_item = {**CARD_LINES, **editorial(HEADLINES[0])["items"][0], "summary": "模型準確率有 72%。"}
         for wrong in ("not a Cantonese sentence", "第一句。第二句。第三句。"):
             with (self.subTest(summary=wrong),
                   patch("feedroom.writer.complete_json", side_effect=[
@@ -64,7 +64,7 @@ class CardPreviewTests(TestCase):
 
     def test_failed_targeted_repairs_leave_the_reason_on_the_card(self):
         story = daily_stories(1)[0]
-        initial = {"items": [{**editorial(HEADLINES[0])["items"][0], "summary": None}]}
+        initial = {"items": [{**CARD_LINES, **editorial(HEADLINES[0])["items"][0], "summary": None}]}
         for repair, reason in (
             ({"E1": None}, "model_returned_null"), ({"E9": "其他事件。"}, "invalid_repair_response"),
             ({"E1": "第一句。第二句。第三句。"}, "invalid_summary"),

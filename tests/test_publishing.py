@@ -307,6 +307,7 @@ class PublishingTests(unittest.TestCase):
         stories = [story("甲團隊公開工具", "https://example.com/0", "工具支援離線運作。")]
         initial = {"items": [
             {"event_id": "E1", "headline": stories[0]["title"],
+             "card_title": "甲團隊新工具", "card_focus": "離線都用到",
              "body": "工具支援離線運作。", "summary": None},
         ]}
         media = Mock()
@@ -340,10 +341,10 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual([card.summary for card in render.call_args.args[0]],
                          ["工具支援離線運作。"])
         self.assertEqual([req.kwargs["alt_text"] for req in self.threads.create_image.call_args_list], [
-            "甲團隊公開工具\n工具支援離線運作。\nSource",
+            "甲團隊新工具\n離線都用到\n工具支援離線運作。\nSource",
         ])
         self.threads.create_image.assert_called_once_with(
-            "url-1", alt_text="甲團隊公開工具\n工具支援離線運作。\nSource",
+            "url-1", alt_text="甲團隊新工具\n離線都用到\n工具支援離線運作。\nSource",
             text="甲團隊公開工具\n\n工具支援離線運作。",
             topic_tag="AI Threads",
         )

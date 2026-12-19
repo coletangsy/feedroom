@@ -40,7 +40,12 @@ def daily_stories(count):
                   f"Source summary for {labels[index]}.") for index in range(count)]
 
 
+CARD_LINES = {"card_title": "模型評測", "card_focus": "準確率有幾高？"}
+
+
 def editorial(headline="研究團隊發佈新模型", body="呢個結果對實際開發工作有參考價值。", **extra):
+    if "summary" in extra:
+        extra = {**CARD_LINES, **extra}
     return {"items": [{"event_id": "E1", "headline": headline, "body": body, **extra}]}
 
 
@@ -64,7 +69,7 @@ class WriterTests(TestCase):
     def test_numeric_writing_does_not_use_coverage_dates_as_a_validation_gate(self):
         paper = candidate("DAIR.AI Papers", "Evaluating agent memory", "https://arxiv.org/abs/2611.12346",
                           "2026-11-15", "The team reported 72% accuracy.", 7, section="reading")
-        valid = {"event_id": "E1", "headline": "研究團隊評估代理記憶",
+        valid = {**CARD_LINES, "event_id": "E1", "headline": "研究團隊評估代理記憶",
                  "body": "研究團隊報告準確率有 72%。", "summary": "研究團隊報告準確率有 72%。"}
         cases = (("headline", "團隊喺 2026-11-15 發表研究"),
                  ("body", "團隊於 2026-11-15 發表研究。"),
@@ -79,7 +84,8 @@ class WriterTests(TestCase):
 
                 self.assertEqual(model.call_count, 1)
                 expected_headline = dated_text if field == "headline" else valid["headline"]
-                self.assertEqual(draft.cards[0].headline, expected_headline)
+                self.assertEqual(draft.text.splitlines()[0], expected_headline)
+                self.assertEqual(draft.cards[0].headline, "模型評測\n準確率有幾高？")
                 self.assertEqual(draft.cards[0].summary, dated_text if field == "summary" else valid["summary"])
 
     def test_links_come_from_collector_and_duplicate_sources_are_grouped(self):
@@ -107,7 +113,7 @@ class WriterTests(TestCase):
         self.assertIn("supplied evidence", model.call_args.args[1])
 
     def test_uses_a_valid_card_summary_from_the_third_attempt(self):
-        valid = {"event_id": "E1", "headline": "研究團隊發佈新模型",
+        valid = {**CARD_LINES, "event_id": "E1", "headline": "研究團隊發佈新模型",
                  "body": "模型準確率有 72%。", "summary": "模型準確率有 72%。"}
         with patch("feedroom.writer.complete_json", side_effect=[
             {"items": [{**valid, "headline": "研究團隊指準確率有 95%" * 5}]},
@@ -122,7 +128,7 @@ class WriterTests(TestCase):
         self.assertEqual(draft.cards[0].summary, valid["summary"])
 
     def test_third_full_draft_keeps_an_empty_card_without_an_extra_model_call(self):
-        final = {"items": [{**DRAFT["items"][0], "summary": None}]}
+        final = {"items": [{**DRAFT["items"][0], **CARD_LINES, "summary": None}]}
         invalid = {"items": [{**final["items"][0], "headline": "研究團隊指準確率有 95%" * 5}]}
         with patch("feedroom.writer.complete_json", side_effect=[invalid, invalid, final]) as model:
             draft = write_draft(collected(ARTICLE), set(), include_cards=True)
@@ -196,7 +202,7 @@ class WriterTests(TestCase):
             self.assertIsNone(write_draft(collected(ARTICLE), set()))
         self.assertEqual(model.call_count, 3)
 
-    def test_retries_long_headlines_and_uses_the_same_short_title_on_the_card(self):
+    def test_retries_long_headlines_and_preserves_independent_card_copy(self):
         headline = "研究團隊發佈新模型"
         summary = "研究團隊報告準確率有 72%。"
         long = editorial(headline + "，" + "補充研究內容" * 8, summary, summary=summary)
@@ -206,8 +212,27 @@ class WriterTests(TestCase):
 
         self.assertIn("40 characters", model.call_args.args[1])
         self.assertEqual(draft.text, f"{headline}\n\n{summary}")
-        self.assertEqual(draft.cards[0].headline, headline)
+        self.assertEqual(draft.cards[0].headline, "模型評測\n準確率有幾高？")
         self.assertEqual(draft.cards[0].summary, summary)
+
+    def test_invalid_card_lines_retry_without_changing_the_caption(self):
+        valid = editorial(card_title="Kimi-K3 kernel", card_focus="達預估上限 97%", summary="測試記錄咗推理速度。")
+        for value in ("", "一行\n兩行", "字" * 15, "https://example.com", "- 項目", "達預估上限 97%", None):
+            wrong = {"items": [{**valid["items"][0], "card_title": value}]}
+            with self.subTest(value=value), patch("feedroom.writer.complete", side_effect=[wrong, valid]) as model:
+                draft = write_draft(collected(ARTICLE), set(), include_cards=True)
+                self.assertEqual(model.call_count, 2)
+                self.assertEqual(draft.cards[0].headline, "Kimi-K3 kernel\n達預估上限 97%")
+                self.assertNotIn("Kimi-K3", draft.text)
+
+    def test_card_summary_cannot_echo_the_caption_or_either_card_line(self):
+        valid = editorial(summary="測試記錄咗推理速度。")
+        for field in ("headline", "card_title", "card_focus"):
+            repeated = editorial(summary=valid["items"][0][field].rstrip("？") + "。")
+            with self.subTest(field=field), patch("feedroom.writer.complete", side_effect=[repeated, valid]) as model:
+                draft = write_draft(collected(ARTICLE), set(), include_cards=True)
+                self.assertEqual(model.call_count, 2)
+                self.assertEqual(draft.cards[0].summary, "測試記錄咗推理速度。")
 
     def test_selects_one_story_and_tracks_only_that_source(self):
         stories = daily_stories(3)
@@ -292,8 +317,8 @@ class WriterTests(TestCase):
         cards = partial(complete, include_cards=True)
         cases = [
             (complete, "threads_post", 1, headline, ["香港粵語"], DRAFT),
-            (cards, "threads_post", 1, {**headline, "summary": optional}, ["圖卡模式"],
-             {"items": [{**DRAFT["items"][0], "summary": None}]}),
+            (cards, "threads_post", 1, {**headline, "card_title": "string", "card_focus": "string", "summary": optional}, ["圖卡模式"],
+             {"items": [{**DRAFT["items"][0], **CARD_LINES, "summary": None}]}),
             (_complete_weekly, "weekly_threads_post", 3,
              {"event_id": "string", "headline": "string", "summary": "string", "detail": optional},
              ["每週", "一週回看", "帖文回覆"], {"items": []}),

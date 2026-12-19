@@ -58,6 +58,36 @@ class NativeCardLayoutTests(TestCase):
             self.assertTrue(any(f"--text={text}" in command for command in commands))
         self.assertFalse(any("--markup" in command for command in commands))
 
+    def test_highlight_title_has_two_intact_lines_and_a_separate_footer(self):
+        from PIL import Image
+
+        cards = (
+            Card("SageMaker 推理推薦\n邊個配置達標？", "Kimi-K3 測試結果會標明 MET／NOT_MET。",
+                 "AWS Machine Learning Blog", "2026-12-18", "https://example.com/one"),
+            Card("研究團隊公開廣東話語音辨識測試\n達預估上限 97%", None,
+                 "研究團隊", None, "https://example.com/two"),
+        )
+        with TemporaryDirectory() as tmp, patch("feedroom.card_render.run", wraps=subprocess.run) as render:
+            paths = render_cards(cards, Path(tmp) / "highlight")
+            for path in paths:
+                with Image.open(path) as image:
+                    self.assertEqual(image.size, (1080, 1350))
+                    self.assertEqual(image.getpixel((79, 1187)), (179, 169, 155))
+                    self.assertEqual(image.getpixel((80, 120)), (153, 68, 43))
+                    colors = {c for _, c in image.crop((79, 215, 1001, 1150)).getcolors(100000)}
+                    self.assertIn((153, 68, 43), colors)
+                    self.assertIn((23, 22, 26), colors)
+                    self.assertEqual(len(image.crop((1001, 215, 1080, 1150)).getcolors()), 1)
+            commands = [request.args[0] for request in render.call_args_list]
+            for title in (line for card in cards for line in card.headline.splitlines()):
+                calls = [cmd for cmd in commands if f"--text={title}" in cmd]
+                self.assertTrue(calls)
+                self.assertFalse(any("--wrap=word-char" in cmd for cmd in calls))
+            self.assertEqual(sum("--text=2026-12-18" in cmd for cmd in commands), 1)
+            summary = next(arg for cmd in commands for arg in cmd if arg.startswith("--text=Kimi"))
+            self.assertIn("Kimi‑K3", summary)
+            self.assertIn("MET\u2060／\u2060NOT_MET", summary)
+
     def test_failed_card_leaves_no_partial_batch(self):
         cards = (
             Card("研究團隊發布新版工具", None, "來源", None, "https://example.com/one"),
