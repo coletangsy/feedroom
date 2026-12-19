@@ -32,6 +32,26 @@ class NewsCollectorTests(unittest.TestCase):
         with patch.multiple("feedroom.collector", **sources):
             return collect(36, max_items, **options)
 
+    def test_weekly_priority_precedes_interleaving_and_the_output_limit(self):
+        now = datetime(2026, 11, 22, tzinfo=UTC)
+        entries = [
+            {"title": title, "url": f"https://example.com/{title}",
+             "published_at": now.isoformat(), "summary": ""}
+            for title in ("first", "second", "covered", "below")
+        ]
+        covered = item_id(entries[2]["url"], "covered")
+        paper = {"paper": {"id": "2611.12345", "title": "Model evaluation",
+                           "summary": "Research on inference.", "publishedAt": now.isoformat(), "upvotes": 150}}
+        scores = {"first": 5, "second": 4, "covered": 2, "below": 3, "Model evaluation": 6}
+        with patch("feedroom.collector.score_item", side_effect=lambda title, *args, **kwargs: scores[title]):
+            result = self.collect_with(entries, as_of=now, week_start=now - timedelta(days=7),
+                                       daily_keys={covered}, paper_response=json.dumps([paper]).encode(),
+                                       max_items=3)
+        self.assertEqual(result["collection_errors"], [])
+        self.assertEqual(result["listed_daily_links"], [entries[2]["url"]])
+        self.assertEqual([item["title"] for item in result["candidates"]],
+                         ["covered", "first", "Model evaluation"])
+
     def test_curated_feeds_include_tldr_and_have_unique_urls(self):
         feeds = {feed.name: feed for feed in (*FEEDS, TLDR_AI_FEED)}
 
