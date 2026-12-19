@@ -6,6 +6,7 @@ from http.client import IncompleteRead
 import importlib.util
 import io
 import json
+import subprocess
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
@@ -13,7 +14,7 @@ from threading import Barrier
 import unittest
 from unittest.mock import Mock, call, patch
 
-from feedroom.briefing import Draft, select_draft
+from feedroom.briefing import Card, CardDraft, Draft, select_draft
 from feedroom.cli import main
 from feedroom.collector import DAILY_PAPERS, candidate
 from feedroom.evidence import arxiv_story_key
@@ -33,6 +34,29 @@ def story(title="AI model research", url="https://example.com/story", summary="S
 
 def result(*stories, errors=()):
     return {"candidates": list(stories), "collection_errors": list(errors)}
+
+
+def legacy_card_draft(collected, _used, *, day=None):
+    """Build the pre-issue-66 multi-card shape for recovery regressions."""
+
+    stories = collected["candidates"]
+    if not stories:
+        return None
+    day = day or DAY
+    cards = tuple(
+        Card(
+            story["title"], None, story["source"],
+            story.get("published_at", "")[:10] or None, story["url"],
+        )
+        for story in stories
+    )
+    text = "\n".join([f"{day} | 每日 AI 摘要", "", *(f"- {card.headline}" for card in cards)])
+    return CardDraft(
+        stories[0]["id"], stories[0]["title_id"], text,
+        tuple(story["id"] for story in stories[1:]),
+        source_url=stories[0]["url"], source_urls=tuple(story["url"] for story in stories),
+        cards=cards,
+    )
 
 
 class PublishingTests(unittest.TestCase):
@@ -62,7 +86,7 @@ class PublishingTests(unittest.TestCase):
         urls = ("https://cards.example/01.png", "https://cards.example/02.png")
         media.upload.return_value = urls
         self.threads.create_image.side_effect = image_ids
-        return lead, other, media, urls, partial(select_draft, include_cards=True)
+        return lead, other, media, urls, legacy_card_draft
 
     def _save_posts(self, posts):
         self.assertTrue(self.journal.write(posts, None))
@@ -77,7 +101,7 @@ class PublishingTests(unittest.TestCase):
         collect = Mock(return_value={**result(original), "collected_at": "2026-11-19T10:00:00Z"})
         post = self._deliver(collect)
         self.assertEqual(post, {"status": "published", "day": DAY, "post_id": "33", "collection_errors": []})
-        self.threads.create.assert_called_once_with(f"{DAY} | 每日 AI 摘要\n\n- {original['title']}", topic_tag="AI Threads")
+        self.threads.create.assert_called_once_with(original["title"], topic_tag="AI Threads")
 
         self.journal = LocalJournal(self.path, "11")
         self.assertEqual(self._deliver(collect)["status"], "already_published")
@@ -86,7 +110,7 @@ class PublishingTests(unittest.TestCase):
         collect.assert_called_once()
         self.threads.publish.assert_called_once_with("22")
 
-    def test_one_daily_post_contains_six_distinct_headlines_and_tracks_each_story(self):
+    def test_one_daily_post_uses_one_story_and_leaves_other_stories_available(self):
         lead = story("Open model inference benchmark", "https://example.com/lead")
         alternate = story("Open model inference benchmark released", "https://mirror.example/lead")
         other_stories = [story(f"研究消息 {index}", f"https://example.com/story-{index}") for index in range(1, 7)]
@@ -94,16 +118,19 @@ class PublishingTests(unittest.TestCase):
 
         published = self._deliver(collect)
 
-        selected = [lead, *other_stories[:5]]
-        expected_text = "\n".join([f"{DAY} | 每日 AI 摘要", "", *(f"- {item['title']}" for item in selected)])
+        expected_text = lead["title"]
         self.assertEqual(published["status"], "published")
-        self.assertEqual(self.journal.read()[0][DAY]["source_urls"], [item["url"] for item in selected])
+        self.assertEqual(self.journal.read()[0][DAY]["source_urls"], [lead["url"]])
         self.threads.create.assert_called_once_with(expected_text, topic_tag="AI Threads")
         self.threads.publish.assert_called_once_with("22")
 
         next_day = Mock(return_value=result(alternate, *other_stories[:5]))
-        skipped = self._deliver(next_day, NOW + timedelta(days=1))
-        self.assertEqual(skipped["status"], "no_story")
+        self.threads.create.reset_mock()
+        self.threads.publish.reset_mock()
+        published_next = self._deliver(next_day, NOW + timedelta(days=1))
+        self.assertEqual(published_next["status"], "published")
+        self.assertEqual(self.journal.read()[0]["2026-11-21"]["candidate_id"], other_stories[0]["id"])
+        self.threads.create.assert_called_once_with(other_stories[0]["title"], topic_tag="AI Threads")
         self.threads.publish.assert_called_once_with("22")
 
     def test_waits_for_processing_container_before_publishing(self):
@@ -202,12 +229,11 @@ class PublishingTests(unittest.TestCase):
         self.threads.status.return_value = "IN_PROGRESS"
         with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"),)):
             with self.assertRaisesRegex(ThreadsError, "not ready"):
-                self._deliver(collect, write=partial(select_draft, include_cards=True),
-                              media=media)
+                self._deliver(collect, write=partial(select_draft, include_cards=True), media=media)
         self.assertEqual(self.journal.read()[0][DAY]["status"], "ready")
         self.threads.create_image.assert_called_once_with(
             "https://cards.example/01.png", alt_text="模型動態\nSource",
-            text=f"{DAY} | 每日 AI 摘要\n\n- 模型動態", topic_tag="AI Threads",
+            text="模型動態", topic_tag="AI Threads",
         )
         self.threads.create.assert_not_called()
         self.threads.publish.assert_not_called()
@@ -230,8 +256,10 @@ class PublishingTests(unittest.TestCase):
         self.threads.create_image.side_effect = ("54", "13")
         self.threads.create_carousel.return_value = "22"
 
-        published = self._deliver(lambda _: result(lead, other), write=partial(select_draft, include_cards=True),
-                                  media=R2Media(s3, "cards"))
+        with patch("feedroom.card_render.run", wraps=subprocess.run) as render_text:
+            published = self._deliver(lambda _: result(lead, other), write=legacy_card_draft,
+                                      media=R2Media(s3, "cards"))
+        self.assertEqual(sum("--text=每日 AI 摘要" in req.args[0] for req in render_text.call_args_list), 2)
 
         self.assertEqual(published["status"], "published")
         writes = [request.kwargs for request in s3.put_object.call_args_list]
@@ -242,12 +270,20 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual([request.args[0] for request in self.threads.create_image.call_args_list], list(urls))
         self.threads.publish.assert_called_once_with("22")
 
+    def test_saved_single_roundup_uses_legacy_layout(self):
+        lead, _, media, urls, write = self._card_batch(("54",))
+        media.upload.return_value = urls[:1]
+        with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"),)) as render:
+            self._deliver(lambda _: result(lead), write=write, media=media)
+        self.assertTrue(render.call_args.kwargs["legacy_daily"])
+        self.threads.create_carousel.assert_not_called()
+
     def test_carousel_retry_reuses_confirmed_image_children(self):
         first, second, media, urls, write = self._card_batch(("54", ThreadsError("Second image unavailable"), "13"))
         collect = Mock(return_value=result(first, second))
         self.threads.create_carousel.return_value = "22"
 
-        with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))):
+        with patch("feedroom.publishing.render_cards", return_value=(Path("01.png"), Path("02.png"))) as render:
             with self.assertRaisesRegex(ThreadsError, "Second image unavailable"):
                 self._deliver(collect, write=write, media=media)
             saved, revision = self.journal.read()
@@ -258,6 +294,7 @@ class PublishingTests(unittest.TestCase):
             self.assertTrue(self.journal.write(saved, revision))
             self.threads.publish.assert_not_called()
             published = self._deliver(collect, write=write, media=media)
+            self.assertTrue(render.call_args.kwargs["legacy_daily"])
 
         self.assertEqual(published["status"], "published")
         self.assertEqual([request.args[0] for request in self.threads.create_image.call_args_list], [urls[0], urls[1], urls[1]])
@@ -267,28 +304,23 @@ class PublishingTests(unittest.TestCase):
         self.threads.publish.assert_called_once_with("22")
 
     def test_cli_card_publish_uses_the_separate_media_store_and_writes_card_drafts(self):
-        stories = [story(name, f"https://example.com/{i}", detail) for i, (name, detail) in enumerate((
-            ("甲團隊公開工具", "工具支援離線運作。"), ("乙團隊推出服務", "用戶可以自行託管。"),
-            ("丙團隊發表研究", "研究比較兩種方法。"),
-        ))]
+        stories = [story("甲團隊公開工具", "https://example.com/0", "工具支援離線運作。")]
         initial = {"items": [
-            {"event_id": "E3", "headline": stories[2]["title"], "summary": None},
-            {"event_id": "E2", "headline": stories[1]["title"], "summary": "用戶可以自行託管。"},
-            {"event_id": "E1", "headline": stories[0]["title"], "summary": None},
+            {"event_id": "E1", "headline": stories[0]["title"],
+             "body": "工具支援離線運作。", "summary": None},
         ]}
         media = Mock()
-        media.upload.return_value = ("url-1", "url-2", "url-3")
-        self.threads.create_image.side_effect = ("51", "52", "53")
-        self.threads.create_carousel.return_value = "22"
+        media.upload.return_value = ("url-1",)
+        self.threads.create_image.return_value = "51"
         with (
             patch.dict("os.environ", {"THREADS_ACCESS_TOKEN": "synthetic", "THREADS_ACCOUNT_ID": "11"}, clear=True),
             patch("feedroom.cli.Threads", return_value=self.threads),
             patch("feedroom.cli.open_journal", return_value=self.journal),
             patch("feedroom.cli.open_media", return_value=media),
             patch("feedroom.cli.collect_daily", return_value=result(*stories)),
-            patch("feedroom.publishing.render_cards", return_value=("01.png", "02.png", "03.png")) as render,
+            patch("feedroom.publishing.render_cards", return_value=("01.png",)) as render,
             patch("feedroom.writer.complete_json", side_effect=[
-                initial, {"E1": "工具支援離線運作。", "E3": None}, {"E3": None},
+                initial, {"E1": "工具支援離線運作。"},
             ]) as model,
         ):
             outcome = cli_json("publish", "--with-cards")
@@ -298,21 +330,22 @@ class PublishingTests(unittest.TestCase):
         media.upload.assert_called_once_with(day, render.return_value)
         requests = model.call_args_list
         self.assertEqual([req.kwargs["schema_name"] for req in requests],
-                         ["threads_post", "daily_card_summaries", "daily_card_summaries"])
-        for req, expected in zip(requests[1:], [{"E1", "E3"}, {"E3"}], strict=True):
-            self.assertEqual(set(req.args[1]["cards"]), expected)
-            self.assertEqual(set(req.kwargs["schema"]["required"]), expected)
+                         ["threads_post", "daily_card_summaries"])
+        self.assertEqual(set(requests[1].args[1]["cards"]), {"E1"})
+        self.assertEqual(set(requests[1].kwargs["schema"]["required"]), {"E1"})
         self.assertEqual(requests[1].args[1]["cards"]["E1"]["source"]["snippet"], stories[0]["summary_or_snippet"])
         cards = self.journal.read()[0][day]["cards"]
-        self.assertEqual([card["summary_omission_reason"] for card in cards], ["model_returned_null", None, None])
-        self.assertEqual([card["source_url"] for card in cards], [item["url"] for item in reversed(stories)])
+        self.assertEqual([card["summary_omission_reason"] for card in cards], [None])
+        self.assertEqual([card["source_url"] for card in cards], [stories[0]["url"]])
         self.assertEqual([card.summary for card in render.call_args.args[0]],
-                         [None, "用戶可以自行託管。", "工具支援離線運作。"])
+                         ["工具支援離線運作。"])
         self.assertEqual([req.kwargs["alt_text"] for req in self.threads.create_image.call_args_list], [
-            "丙團隊發表研究\nSource", "乙團隊推出服務\n用戶可以自行託管。\nSource", "甲團隊公開工具\n工具支援離線運作。\nSource",
+            "甲團隊公開工具\n工具支援離線運作。\nSource",
         ])
-        self.threads.create_carousel.assert_called_once_with(
-            f"{day} | 每日 AI 摘要\n\n- 丙團隊發表研究\n- 乙團隊推出服務\n- 甲團隊公開工具", ("51", "52", "53"), topic_tag="AI Threads",
+        self.threads.create_image.assert_called_once_with(
+            "url-1", alt_text="甲團隊公開工具\n工具支援離線運作。\nSource",
+            text="甲團隊公開工具\n\n工具支援離線運作。",
+            topic_tag="AI Threads",
         )
 
     def test_retry_checks_a_container_that_was_still_processing(self):
@@ -381,7 +414,7 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(reconciled, {"status": "no_story", "day": "2026-11-21", "collection_errors": []})
         self.threads.status.assert_called_with("22")
         self.threads.find_post.assert_called_once_with(
-            f"{DAY} | 每日 AI 摘要\n\n- {original['title']}", str(int(NOW.timestamp())), link_attachment=None,
+            original["title"], str(int(NOW.timestamp())), link_attachment=None,
         )
         self.threads.publish.assert_called_once_with("22")
         (posts, _) = self.journal.read()
@@ -483,21 +516,19 @@ class PublishingTests(unittest.TestCase):
         reading = story("閱讀一篇研究", "https://example.com/paper", section="reading")
         items = {**result(reading, story(summary="  "), story("🦀" * 200)), "collected_at": NOW.isoformat()}
         draft = select_draft(items, set())
-        self.assertEqual(draft.text, f"{DAY} | 每日 AI 摘要\n\n- 閱讀一篇研究")
+        self.assertEqual(draft.text, "閱讀一篇研究")
         self.assertEqual(draft.source_url, reading["url"])
 
     def test_preview_skips_a_title_that_would_exceed_the_post_limit(self):
-        stories = [
-            story(f"研究題目{label}" + "文" * 95, f"https://example.com/{index}")
-            for index, label in enumerate("甲乙丙丁戊")
-        ]
+        stories = [story("文" * 501, "https://example.com/oversize")]
         short = story("短篇研究", "https://example.com/short")
+        self.assertEqual(len(stories[0]["title"]), 501)
         items = {**result(*stories, short), "collected_at": NOW.isoformat()}
 
         draft = select_draft(items, set())
 
-        self.assertEqual(draft.source_urls, tuple(item["url"] for item in [*stories[:4], short]))
-        self.assertEqual(len(draft.text.splitlines()), 7)
+        self.assertEqual(draft.source_urls, (short["url"],))
+        self.assertEqual(draft.text, short["title"])
         self.assertLessEqual(len(draft.text), 500)
 
     def test_preview_uses_no_credentials_or_journal_and_reports_collection_errors(self):

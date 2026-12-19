@@ -6,11 +6,11 @@
 - Open research tabs, search, navigate, and read public sources without asking for routine confirmation. Use browser interaction directly when needed; do not require a failed web-reader attempt first.
 - Follow the tools' permission requirements for consequential actions. This research authorization does not expand the task to sending messages, purchases, or account/security changes.
 
-## Daily Threads digest
+## Daily Threads story
 
-Use `feedroom collect` to inspect candidate JSON, `feedroom preview` for a source-title draft, and `feedroom preview --editorial` for the Cantonese digest.
+Use `feedroom collect` to inspect candidate JSON, `feedroom preview` for a source-title draft, and `feedroom preview --editorial` for the Cantonese story.
 
-- Ground each headline in its event evidence. Keep the Hong Kong date on the first line and place up to six headlines below it.
+- Select one supported event or skip. Open directly with a concrete finding and explain its practical relevance in conversational Hong Kong Cantonese. Omit date headers, edition labels and bullets. Keep the Hong Kong run date in the journal.
 - The local Docker host owns the daily trigger. See the [README](README.md) for Compose and publishing.
 - Keep runtime journals and credentials out of Git. Use fixtures and a mocked Threads client for automated checks.
 - Run `python3 -m unittest discover -s tests -v` for Python changes.
@@ -29,7 +29,7 @@ Use `feedroom collect` to inspect candidate JSON, `feedroom preview` for a sourc
 
 ## Documentation
 
-- [README](README.md) covers the daily digest format, setup, previews, and scheduling.
+- [README](README.md) covers the daily story format, setup, previews, and scheduling.
 - [ARCHITECTURE.md](ARCHITECTURE.md) describes collection, editorial validation, publication, and recovery.
 - [CHANGELOG.md](CHANGELOG.md) records delivered behavior and documentation changes.
 - Update `ARCHITECTURE.md` when sources, candidate fields, selection limits, scheduling, delivery permissions, or seen-state handling changes. Update `CHANGELOG.md` for user-visible or workflow-significant changes.
@@ -40,7 +40,7 @@ Use Hong Kong Traditional Chinese for conversation unless the user requests anot
 
 Always write repository guidance, technical documentation, file and branch names, code identifiers, comments, changelogs, templates, test descriptions, issues, commit messages, pull requests and reviews in English.
 
-Write the daily digest in Cantonese and preserve the language of source headlines. Preserve exact quotations, source data and externally defined identifiers when accuracy depends on the original wording. Write any accompanying explanation in English.
+Write the daily story in Cantonese and preserve the language of source headlines. Preserve exact quotations, source data and externally defined identifiers when accuracy depends on the original wording. Write any accompanying explanation in English.
 
 ## GitHub issue tracking
 

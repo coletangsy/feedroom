@@ -1,1 +1,1 @@
-"""Publish a daily Threads digest of sourced AI and data science headlines."""
+"""Publish a daily Threads story about AI and data science."""

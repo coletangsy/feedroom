@@ -32,7 +32,8 @@ jobs:
               feedroom --help
               feedroom preview --candidates /fixtures/card_candidates.json --cards-dir /tmp/cards
               set -- /tmp/cards/*.png
-              test "$#" -eq 5
+              test "$#" -eq 1
+              test "$1" = /tmp/cards/01.png
               for card in "$@"; do
                 test -s "$card"
               done

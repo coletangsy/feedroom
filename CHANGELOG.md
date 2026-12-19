@@ -6,6 +6,10 @@
 
 - Add a read-only 30-day Threads Insights report, private CSV exports and a repository skill for recurring performance reviews.
 
+### Changed
+
+- Replace the daily headline roundup with one evidence-backed story in conversational Hong Kong Cantonese. Open directly with the finding and add practical context. Keep one attributed card, weekly carousels and recovery for existing drafts.
+
 ## [v00008] - 2026-12-17
 
 ### Changed

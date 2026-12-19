@@ -47,7 +47,8 @@ class _CardLayout:
 class _NativeRenderer:
     """Compose Pango text layers and Pillow images without a browser runtime."""
 
-    def __init__(self, text_path: Path):
+    def __init__(self, text_path: Path, *, legacy_daily: bool = False):
+        self.legacy_daily = legacy_daily
         try:
             from PIL import Image, ImageChops, ImageDraw, ImageEnhance
         except ImportError as error:
@@ -164,15 +165,17 @@ class _NativeRenderer:
             )
         canvas.paste(logo, (866, 79))
         brand = self.text_layer("untitledagent", size=34, weight="Bold", color=paper)
-        edition = self.text_layer(
-            "一週回看" if weekly else "每日 AI 摘要", size=42, weight="Bold", color=_INK,
-        )
-        if brand is None or edition is None:
+        if brand is None:
             raise OSError("Card header could not be rendered.")
         pill_right = 97 + brand.width + 18
         drawer.rounded_rectangle((79, 79, pill_right, 136), radius=14, fill=_INK)
         canvas.paste(brand, (97, 93), brand)
-        canvas.paste(edition, (pill_right + 24, 88), edition)
+        if weekly or self.legacy_daily:
+            label = "一週回看" if weekly else "每日 AI 摘要"
+            edition = self.text_layer(label, size=42, weight="Bold", color=_INK)
+            if edition is None:
+                raise OSError("Card header could not be rendered.")
+            canvas.paste(edition, (pill_right + 24, 88), edition)
         canvas.paste(layout.metadata, (79, 159), layout.metadata)
         story_top = _WEEKLY_STORY_TOP if weekly else (_DAILY_STORY_TOP + _STORY_BOTTOM - layout.height) // 2
         canvas.paste(layout.headline, (79, story_top), layout.headline)
@@ -189,7 +192,8 @@ class _NativeRenderer:
             raise OSError(f"Renderer created an empty image: {destination}")
 
 
-def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = False) -> tuple[Path, ...]:
+def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = False,
+                 legacy_daily: bool = False) -> tuple[Path, ...]:
     """Render one image per card in order and atomically finalize the batch."""
     cards = tuple(cards)
     if not cards:
@@ -203,7 +207,7 @@ def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = Fa
         work = Path(temporary)
         staging = work / "cards"
         staging.mkdir()
-        renderer = _NativeRenderer(work / "text.png")
+        renderer = _NativeRenderer(work / "text.png", legacy_daily=legacy_daily)
         paths = []
         if weekly:
             groups = (
