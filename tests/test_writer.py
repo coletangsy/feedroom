@@ -149,29 +149,43 @@ class WriterTests(TestCase):
         self.assertEqual(draft.source_urls, (ARTICLE["url"],))
         self.assertEqual([card.summary for card in draft.cards], ["測試準確率有 95%。"])
 
-    def test_final_draft_drops_an_invalid_story_after_retries(self):
-        invalid = editorial("資料庫推出備份工具", "not a Cantonese sentence", summary="資料庫工具補充資料。")["items"][0]
+    def test_final_invalid_story_is_skipped_after_three_attempts(self):
+        cases = (
+            (False, editorial(body="not a Cantonese sentence"), "original context"),
+            (True, editorial("資料庫推出備份工具", "not a Cantonese sentence", summary="資料庫工具補充資料。"), "original context"),
+            (True, editorial(event_id="E9", summary="模型摘要。"), "supplied evidence"),
+            (True, editorial(summary="團隊公布條件。實驗測試三款工具。報告列出限制。"), "one or two"),
+            (False, editorial("團隊公布結果！", "團隊公布結果。"), "original context"),
+        )
+        for cards, reply, feedback in cases:
+            with self.subTest(reply=reply), patch("feedroom.writer.complete_json", return_value=reply) as model:
+                result = collected(ARTICLE, OTHER) if cards else collected(ARTICLE)
+                self.assertIsNone(write_draft(result, set(), include_cards=cards))
+                self.assertEqual(model.call_count, 3)
+                self.assertIn(feedback, model.call_args.args[2])
+
+    def test_daily_evidence_uses_the_first_supported_source_and_keeps_the_group(self):
+        thin = {**ARTICLE, "summary_or_snippet": ""}
+        for size, primary, related in ((499, ALTERNATE, thin), (500, thin, ALTERNATE), (501, thin, ALTERNATE)):
+            with (self.subTest(size=size), patch.object(ArticleReader, "text", side_effect=["x" * size, ""]),
+                  patch("feedroom.writer.complete", return_value=DRAFT) as model):
+                draft = write_draft(collected(thin, ALTERNATE), set())
+                self.assertEqual(draft.source_url, primary["url"])
+                self.assertIn(related["id"], draft.related_ids)
+                sources = model.call_args.args[0]["events"][0]["sources"]
+                self.assertEqual(sources[0]["title"], primary["title"])
+                self.assertEqual(len(sources), 1 if size < 500 else 2)
+
+    def test_summary_repair_transport_failure_keeps_the_original_caption(self):
         with patch("feedroom.writer.complete_json", side_effect=[
-            {"items": [invalid]},
-            {"items": [invalid]},
-            {"items": [invalid]},
+            editorial(summary=None), EditorialError("Model unavailable"),
         ]) as model:
-            draft = write_draft(collected(ARTICLE, OTHER), set(), include_cards=True)
-
-        self.assertEqual(model.call_count, 3)
-        self.assertIsNone(draft)
-
-    def test_final_draft_with_no_valid_stories_skips_publication(self):
-        reply = editorial("研究團隊發佈新模型", "模型摘要。", event_id="E9", summary="模型摘要。")
-        with patch("feedroom.writer.complete_json", return_value=reply) as model:
-            self.assertIsNone(write_draft(collected(ARTICLE, OTHER), set(), include_cards=True))
-        self.assertEqual(model.call_count, 3)
-
-    def test_final_draft_with_an_invalid_body_skips_publication(self):
-        reply = editorial("研究團隊發佈新模型", "not a Cantonese sentence")
-        with patch("feedroom.writer.complete", return_value=reply) as model:
-            self.assertIsNone(write_draft(collected(ARTICLE), set()))
-        self.assertEqual(model.call_count, 3)
+            draft = write_draft(collected(ARTICLE), set(), include_cards=True)
+        self.assertEqual([req.kwargs["schema_name"] for req in model.call_args_list],
+                         ["threads_post", "daily_card_summaries"])
+        self.assertEqual(draft.text, "研究團隊發佈新模型\n\n呢個結果對實際開發工作有參考價值。")
+        self.assertIsNone(draft.cards[0].summary)
+        self.assertEqual(draft.cards[0].summary_omission_reason, "repair_unavailable")
 
     def test_retries_edition_headers_and_allows_decimal_openings_with_a_question(self):
         valid = editorial("3.5 萬人用過呢個工具", "團隊公布咗用戶數目。你會點量度實際使用情況？")

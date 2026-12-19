@@ -12,7 +12,7 @@ from .briefing import (
     MAX_CARD_SUMMARY, MAX_POST_CHARS, SENTENCE_END, CardDraft, Draft, daily_draft, thread_length,
 )
 from .collector import DAILY_PAPERS, DAIR_AI_PAPERS, MIN_HF_UPVOTES
-from .evidence import ArticleReader, group_stories, source_evidence, story_keys
+from .evidence import ArticleReader, source_evidence, unseen_groups
 from .http import NoRedirect
 
 UNSAFE_TEXT = re.compile(r"https?\s*[:：]|www\.|[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069<>\[\]`*@★•]", re.IGNORECASE)
@@ -125,6 +125,10 @@ def has_complete_sentences(text: str, maximum: int) -> bool:
     return 1 <= len(endings) <= maximum and endings[-1].end() == len(text)
 
 
+def repeats_headline(text: str, headline: str) -> bool:
+    return text.rstrip("。！？.!?") == headline.rstrip("。！？.!?")
+
+
 def validate_headline(headline: str, *, feedback: str | None = None) -> None:
     if not is_traditional_chinese(headline) or UNSAFE_TEXT.search(headline):
         raise EditorialError(feedback or "Use single-line Traditional Chinese headlines without links, bullets, markup or mentions.")
@@ -139,14 +143,14 @@ def validate_summary(value: str | None, headline: str) -> str | None:
     if (len(summary) > MAX_CARD_SUMMARY or not has_complete_sentences(summary, 2)
             or not is_traditional_chinese(summary) or UNSAFE_TEXT.search(summary)):
         raise EditorialError(f"Use one or two single-line Traditional Chinese summary sentences up to {MAX_CARD_SUMMARY} characters, or null.")
-    if summary.rstrip("。！？.!?") == headline.rstrip("。！？.!?"):
+    if repeats_headline(summary, headline):
         raise EditorialError("Use the card summary to add a detail, or return null.")
     return summary
 
 
 def card_summary(value: str | None, headline: str, card_headline: str) -> tuple[str | None, str | None]:
     summary = validate_summary(value, headline)
-    if summary and any(summary.rstrip("。！？.!?") == line.rstrip("。！？.!?") for line in card_headline.splitlines()):
+    if summary and any(repeats_headline(summary, line) for line in card_headline.splitlines()):
         raise EditorialError("Add a detail beyond both card lines, or return null.")
     return summary, "model_returned_null" if summary is None else None
 
@@ -192,7 +196,7 @@ def validate_story(item: dict, groups: dict, *, include_cards: bool) -> Draft:
         raise EditorialError("Start directly with the story. Omit date headers, edition labels and bullets.")
     if (not is_traditional_chinese(body) or UNSAFE_TEXT.search(body)
             or not has_complete_sentences(body, 4)
-            or body.rstrip("。！？.!?") == headline.rstrip("。！？.!?")):
+            or repeats_headline(body, headline)):
         raise EditorialError("Add original context in one to four complete Traditional Chinese sentences on one line.")
     card_headline = None
     if include_cards:
@@ -247,22 +251,22 @@ def repair_card_summary(draft: CardDraft, item: dict, evidence: dict, attempts: 
     return replace(draft, cards=(card,))
 
 
-def write_draft(
-    result: dict, used: set[str], *, day: str | None = None, include_cards: bool = False,
-) -> Draft | None:
+def _daily_evidence(candidates: list[dict], used: set[str]) -> tuple[dict, dict]:
+    """Keep all related IDs, but lead with the first source that supplies evidence."""
     groups = {}
     reader = ArticleReader()
     evidence = {}
-    for group in group_stories(result["candidates"]):
-        if any(used & story_keys(item) for item in group):
-            continue
+    for group in unseen_groups(candidates, used):
         group = [
             item for item in group
             if item["section"] == "latest" or item["source"] == DAIR_AI_PAPERS.name
             or (item["source"] == DAILY_PAPERS and item.get("upvotes", 0) >= MIN_HF_UPVOTES)
         ]
-        extracts = [source_evidence(item, reader) for item in group[:3]]
-        usable = [(item, source) for item, source in zip(group, extracts) if source["snippet"] or source["article_excerpt"]]
+        usable = []
+        for item in group[:3]:
+            source = source_evidence(item, reader)
+            if source["snippet"] or source["article_excerpt"]:
+                usable.append((item, source))
         if not usable:
             continue
         event = f"E{len(groups) + 1}"
@@ -271,6 +275,13 @@ def write_draft(
         evidence[event] = [source for _, source in usable]
         if len(groups) >= 12:
             break
+    return groups, evidence
+
+
+def write_draft(
+    result: dict, used: set[str], *, day: str | None = None, include_cards: bool = False,
+) -> Draft | None:
+    groups, evidence = _daily_evidence(result["candidates"], used)
     if not groups:
         return None
 
@@ -278,6 +289,7 @@ def write_draft(
         {"event_id": event, "lane": groups[event][0]["section"], "sources": sources}
         for event, sources in evidence.items()
     ]}
+    # A valid draft can spend the remaining calls on its missing card summary.
     feedback = None
     for remaining in (2, 1, 0):
         reply = complete(payload, feedback, include_cards=include_cards)
