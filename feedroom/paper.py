@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .briefing import HKT, MAX_CARD_SUMMARY, MAX_POST_CHARS, Draft, thread_length
-from .collector import DAILY_PAPERS, DAIR_AI_PAPERS, clean_text, item_id, parse_date, title_id
+from .collector import DAILY_PAPERS, DAIR_AI_PAPERS, MIN_HF_UPVOTES, clean_text, item_id, parse_date, title_id
 from .evidence import ArticleReader, URL_TEXT, story_keys
 from .writer import EditorialError, UNSAFE_TEXT, complete_json, object_schema, read_prompt, retry_validation, validate_summary
 
@@ -70,7 +70,9 @@ def select_paper(cached: dict | None, refresh, used: set[str], *, day: str, prov
                 continue
             publisher = item.get("source")
             upvotes = item.get("upvotes")
-            if publisher not in PAPER_SOURCES or (publisher == DAILY_PAPERS and (not isinstance(upvotes, int) or upvotes < 100)):
+            if publisher not in PAPER_SOURCES:
+                continue
+            if publisher == DAILY_PAPERS and (not isinstance(upvotes, int) or upvotes < MIN_HF_UPVOTES):
                 continue
             # shortcut: DAIR-only URLs need a verified publisher link before they can be used.
             url, title = item.get("url"), item.get("title")

@@ -11,7 +11,7 @@ from urllib.request import Request, build_opener
 from .briefing import (
     MAX_CARD_SUMMARY, MAX_POST_CHARS, SENTENCE_END, CardDraft, Draft, daily_draft, thread_length,
 )
-from .collector import DAILY_PAPERS, DAIR_AI_PAPERS
+from .collector import DAILY_PAPERS, DAIR_AI_PAPERS, MIN_HF_UPVOTES
 from .evidence import ArticleReader, group_stories, source_evidence, story_keys
 from .http import NoRedirect
 
@@ -259,7 +259,7 @@ def write_draft(
         group = [
             item for item in group
             if item["section"] == "latest" or item["source"] == DAIR_AI_PAPERS.name
-            or (item["source"] == DAILY_PAPERS and item.get("upvotes", 0) >= 100)
+            or (item["source"] == DAILY_PAPERS and item.get("upvotes", 0) >= MIN_HF_UPVOTES)
         ]
         extracts = [source_evidence(item, reader) for item in group[:3]]
         usable = [(item, source) for item, source in zip(group, extracts) if source["snippet"] or source["article_excerpt"]]

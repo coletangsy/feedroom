@@ -108,16 +108,43 @@ class NewsCollectorTests(unittest.TestCase):
 
         paper = {"id": "2609.12345", "title": "Paper on model inference", "summary": "Research on inference.",
                  "publishedAt": (now - timedelta(days=3)).isoformat(), "upvotes": 112}
-        rows = [paper, {**paper, "id": "2609.12346", "upvotes": 99},
-                {**paper, "id": "2609.12347", "publishedAt": (now + timedelta(days=1)).isoformat()}]
+        rows = [paper, {**paper, "id": "2609.12346", "title": "Below threshold", "upvotes": 99},
+                {**paper, "id": "2609.12347", "title": "Future paper", "publishedAt": (now + timedelta(days=1)).isoformat()},
+                {**paper, "id": "2609.12348", "title": "New study on model inference", "upvotes": 100}]
         result = self.collect_with(
             feed_entries, paper_response=json.dumps([{"paper": row} for row in rows]).encode(),
             max_items=10, reading_lookback_days=30, as_of=now,
         )
 
-        self.assertEqual([item["section"] for item in result["candidates"]], ["latest", "reading"])
-        self.assertEqual(result["candidates"][1]["url"], "https://arxiv.org/abs/2609.12345")
-        self.assertEqual(result["candidates"][1]["upvotes"], 112)
+        self.assertEqual([item["section"] for item in result["candidates"]], ["latest", "reading", "reading"])
+        self.assertEqual([(item["url"], item["upvotes"]) for item in result["candidates"][1:]], [
+            ("https://arxiv.org/abs/2609.12345", 112), ("https://arxiv.org/abs/2609.12348", 100),
+        ])
+
+    def test_failed_sources_keep_context_and_do_not_hide_other_candidates(self):
+        now = datetime(2026, 11, 18, tzinfo=UTC)
+        issue = {"url": "https://tldr.tech/ai/test", "published_at": now.isoformat()}
+        good = {"title": "AI model release", "url": "https://example.com/release",
+                "summary": "API update.", "published_at": now.isoformat()}
+        message = "x" * 310
+
+        def entries(feed):
+            if feed == FEEDS[0]:
+                raise ValueError(message)
+            return [issue] if feed == TLDR_AI_FEED else [good]
+
+        with patch.multiple("feedroom.collector", FEEDS=FEEDS[:2], GITHUB_RELEASES=(),
+                            feed_entries=Mock(side_effect=entries), fetch=Mock(side_effect=TimeoutError(message)),
+                            hn_entries=Mock(return_value=[]), dair_entries=Mock(side_effect=OSError(message))):
+            result = collect(36, 8, reading_lookback_days=1, as_of=now)
+
+        self.assertEqual([item["url"] for item in result["candidates"]], [good["url"]])
+        self.assertEqual(result["collection_errors"], [
+            {"source": FEEDS[0].name, "error": message[:300]},
+            {"source": "TLDR AI", "error": f"Issue dated 2026-11-18: {message}"[:300]},
+            {"source": "Hugging Face Daily Papers", "error": f"2026-W47: {message}"[:300]},
+            {"source": "DAIR.AI Papers", "error": message[:300]},
+        ])
 
     def test_a_failed_paper_week_preserves_other_weeks(self):
         cutoff = datetime(2026, 9, 6, tzinfo=UTC)

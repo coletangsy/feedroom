@@ -11,17 +11,13 @@ from urllib.robotparser import RobotFileParser
 from trafilatura import extract
 
 from .collector import (
-    DAIR_AI_PAPERS, FEEDS, USER_AGENT, arxiv_story_key, is_article_url, item_id, title_id, url_story_key,
+    DAIR_AI_PAPERS, FEEDS, USER_AGENT, arxiv_story_key, is_article_url, item_id, story_keys as story_keys,
 )
 from .http import NoRedirect
 
 ARTICLE_HOSTS = {urlsplit(feed.url).hostname for feed in (*FEEDS, DAIR_AI_PAPERS)} | {"arxiv.org"}
 STOP_WORDS = {"about", "after", "from", "into", "more", "that", "their", "this", "what", "when", "with", "will", "your"}
 URL_TEXT = re.compile(r"(?:https?://|www\.)[^\s<>]+", re.IGNORECASE)
-
-
-def story_keys(item: dict) -> set[str]:
-    return {item["id"], title_id(item["title"]), url_story_key(item["url"])}
 
 
 def group_stories(candidates: list[dict]) -> list[list[dict]]:
