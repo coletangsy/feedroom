@@ -6,30 +6,21 @@ Feedroom 在本機 Mac 排程整理 AI 與資料科學消息，並以香港粵�
 
 | 帖文 | 讀者會看到甚麼 |
 | --- | --- |
-| [每日 AI 摘要](#每日-ai-摘要) | 當日新聞、研究同工具更新，通常五至六則，每則一張圖卡 |
+| [Daily story](#daily-story) | One practical AI or data science development with one source card |
 | [今日讀一篇](#今日讀一篇) | 一篇 arXiv 論文同兩行文字，原文連結在回覆 |
 | [一週回看](#一週回看) | 最多三則本週重點，每則一至兩張圖卡，原文連結在回覆 |
 
-### 每日 AI 摘要
+### Daily story
 
-首行是香港日期同欄名，空一行後逐行列出短標題。每篇最多六則。證據不足或受 500 字元上限所限時，篇幅可以短於五則。圖卡依標題順序排列，附來源，並在有足夠原文資料時補上摘要。以下是 2026 年 11 月 29 日已發佈的帖文，附六張圖卡。
+The morning post opens with one concrete finding and explains its relevance in conversational Hong Kong Cantonese. It can end with a specific question. The run date stays in the journal. The caption has no date header, edition label or bullet list. The card retains the opening, attribution and any supported source date. If no event qualifies, the run skips publication.
+
+Example based on the fictional [preview fixture](tests/fixtures/card_candidates.json):
 
 ```text
-2026-11-29 | 每日 AI 摘要
+模型 API 而家可以預先指定 JSON 欄位。
 
-- LM Warden 團隊審計32個開源應用 26個浪費LLM token
-- 美團等提出 AutoRL 多代理系統自動監督強化學習
-- 論文倡議代理式機械人並提出評估框架
-- 新報告為代理式電腦圖形學提出統一分類法
-- WorldCrafter 用隱式3D記憶生成一致影片世界模型
-- Dream-RSI 用歷史探索樹重播改進探索策略
+要由會議紀錄抽待辦事項，可以先定好任務同限期兩個欄位，再指定各自嘅資料類型。你哋開會嗰陣，如果冇講限期，會想個欄位留空定寫明未定？
 ```
-
-[LM Warden 審計](https://lmwarden.com/leanprompt/audits/) · [AutoRL](https://arxiv.org/abs/2611.17790) · [Agentic Robotics](https://arxiv.org/abs/2611.18359) · [Agentic Computer Graphics](https://arxiv.org/abs/2611.01860) · [WorldCrafter](https://arxiv.org/abs/2609.24984) · [Dream-RSI](https://arxiv.org/abs/2609.14858)
-
-同一篇日更的 WorldCrafter 圖卡摘要。
-
-> WorldCrafter 學習可相機查詢嘅隱式 3D 記憶，將歷史觀察壓縮成目標視角 token，再配合近期時序上下文同少步蒸餾，支援由單張圖或文字提示串流探索場景。
 
 ### 今日讀一篇
 
@@ -75,13 +66,13 @@ https://blog.google/innovation-and-ai/technology/developers-tools/gemini-api-too
 
 ## 架構
 
-![Feedroom 架構圖，顯示本機排程、每日摘要、下午論文、週報、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
+![Feedroom 架構圖，顯示本機排程、每日精選、下午論文、週報、發佈紀錄和 Threads 圖卡流程](docs/diagrams/feedroom-architecture.png)
 
 本機 Mac 透過 Docker Compose 執行 Feedroom，SQLite 保存發佈紀錄，私人 Cloudflare R2 bucket 儲存 Threads 圖卡。圖中是 v00004 的架構及排程。 [主機現行排程](#主機排程與發佈紀錄) · [可捲動架構圖](docs/diagrams/feedroom-architecture.html) · [架構與發佈流程](ARCHITECTURE.md)
 
 ## 本機 Docker
 
-在運行每日摘要的電腦安裝 Docker 和 Compose v2。在 repo 根目錄建立本機 `.env`、建置映像，並先看一次來源預覽。Git 會忽略 `.env`。 [.env.example](.env.example)
+在運行每日精選的電腦安裝 Docker 和 Compose v2。在 repo 根目錄建立本機 `.env`、建置映像，並先看一次來源預覽。Git 會忽略 `.env`。 [.env.example](.env.example)
 
 ```sh
 cp -n .env.example .env
@@ -89,7 +80,7 @@ docker compose build feedroom
 docker compose run --rm feedroom preview
 ```
 
-`preview` 預設直接採用來源標題，可在未設定憑證時執行。要預覽正式的粵語摘要，在 `.env` 填入 `OPENROUTER_API_KEY` 和支援結構化輸出的 `OPENROUTER_MODEL`，再執行編輯預覽。兩種預覽都以收集日期作為香港日期，並將可用草稿輸出為 JSON。 [OpenRouter 結構化輸出](https://openrouter.ai/docs/guides/features/structured-outputs)
+`preview` returns one original source title as JSON without credentials. For a Cantonese opening and explanation, set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` in `.env` and use `--editorial`. Choose a model with [structured outputs](https://openrouter.ai/docs/features/structured-outputs).
 
 ```sh
 docker compose run --rm feedroom preview --editorial
@@ -97,7 +88,7 @@ docker compose run --rm feedroom preview --editorial
 
 ### 圖卡預覽
 
-`preview --cards-dir` 依帖文清單的順序為每則消息輸出一張 1080 × 1350 px PNG。每張卡頂部標示「每日 AI 摘要」。JSON 的 `draft.text` 是香港日期及標題清單，`draft.cards` 包含相同標題、摘要、來源與原文網址，`card_images` 對應由 `01.png` 開始的圖檔。預覽 JSON 的 `draft.source_urls` 和發佈紀錄會按標題順序保存原文連結。輸出目錄須是新目錄，重跑可另選目錄。
+`preview --cards-dir` writes one 1080 × 1350 PNG named `01.png` to a new directory. The JSON includes the caption in `draft.text`, the selected source in `draft.source_urls`, the card and attribution in `draft.cards`, and the path in `card_images`.
 
 在本機以 Python 重播時，先安裝 Fontconfig、提供 `pango-view` 的 Pango 工具，以及 Noto Sans CJK HK 字型。
 
@@ -111,7 +102,7 @@ python -m pip install '.[cards]'
 feedroom preview --candidates tests/fixtures/card_candidates.json --cards-dir build/cards-fixture
 ```
 
-來源模式摘錄來源摘要的首一至兩句完整句子。加上 `--editorial` 可用 OpenRouter 撰寫有來源支持的粵語標題及一至兩句圖卡摘要。每則編輯標題最多 40 字元。內容不合格式時，程式會重試整份草稿，日更最多呼叫模型三次。最後一稿只保留合格消息，一則也可發出，零則則跳過。圖卡摘要可留空。已通過的日更草稿若仍有寫稿額度，可補寫空白摘要，最後仍欠摘要的圖卡會保留標題。
+Source previews use up to two complete sentences from the source snippet for the card. Editorial previews use an opening of up to 40 characters and one to four sentences of context within the 500-character post limit. The writer has three calls to draft, retry or fill an optional card summary. A valid post can run with a headline-only card.
 
 Docker 的 `cards` target 使用 Alpine，內附 Pango、Pillow、Noto Sans CJK 港版字型、emoji 和後備字型。Pango 會按圖卡的欄寬及字級排版，斷行和字距會與舊版圖卡稍有不同。以下將同一份測試資料的圖卡寫入本機 `build/`。
 
@@ -141,7 +132,7 @@ feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
 
 ### 用 R2 發佈圖卡
 
-本機可以用 `publish --with-cards` 發佈當日摘要。Feedroom 會按香港日期把 PNG 放到專用的私人 R2 bucket，路徑為 `threads/YYYY-MM-DD/`。一張圖卡會發成單圖，多張會按摘要順序發成輪播。Meta 透過有效一小時的簽名網址讀取圖卡。 [Threads 輪播文件](https://developers.facebook.com/documentation/threads/posts#carousel-posts) · [R2 簽名網址](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
+`publish --with-cards` publishes the daily story as a single image. Feedroom stores the PNG under `threads/YYYY-MM-DD/` in private R2 using the Hong Kong run date. Meta retrieves it using a [signed URL](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) valid for one hour. Weekly posts and previously saved carousels retain multi-image delivery.
 
 建立私人 bucket `feedroom-media` 和一組只限該 bucket 的 **Object Read & Write** S3 憑證。將以下變數填入本機 `.env`。請保留 bucket 的私人設定。 [R2 憑證設定](https://developers.cloudflare.com/r2/api/tokens/)
 
@@ -182,7 +173,7 @@ docker compose --env-file .env build feedroom
 docker compose --env-file .env run --rm feedroom paper-preview
 ```
 
-論文帖與每日摘要共用 Docker context、Compose project、`.env`、快照及發佈紀錄。arXiv 的不同版本網址視為同一篇論文，帖文回覆沿用入選的原文網址。 [主機排程](#主機排程與發佈紀錄)
+論文帖與每日精選共用 Docker context、Compose project、`.env`、快照及發佈紀錄。arXiv 的不同版本網址視為同一篇論文，帖文回覆沿用入選的原文網址。 [主機排程](#主機排程與發佈紀錄)
 
 ### 主機排程與發佈紀錄
 
@@ -246,7 +237,7 @@ Compose 用 `threads-state` volume 保存 `/data/threads.sqlite3` 及每個帳�
      = "$version $revision"
    ```
 
-3. OCI labels 核對通過後，用發佈版本的 fixture 渲染並核對 `card_images` 有五張圖卡。標籤或渲染核對失敗時，保留現有設定並檢查候選映像。
+3. After verifying the OCI labels, render the release fixture and confirm that `card_images` contains only `01.png`. Keep the existing configuration if verification fails.
 
    ```sh
    docker --context desktop-linux run --rm --pull never --network none \
@@ -302,4 +293,4 @@ python -m unittest discover -s tests -v
 
 ## Repository language
 
-Write contributor documentation, code comments, issues, commit messages, pull requests and reviews in English. Write the daily digest in Cantonese and preserve the language of source headlines. Check new and edited content against the [language rules](AGENTS.md#repository-language) before opening a pull request.
+Write contributor documentation, code comments, issues, commit messages, pull requests and reviews in English. Write the daily story in Cantonese and preserve the language of source headlines. Check new and edited content against the [language rules](AGENTS.md#repository-language) before opening a pull request.

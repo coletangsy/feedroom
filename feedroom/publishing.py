@@ -176,7 +176,7 @@ def save_reply(journal, day: str, reply_post_id: str) -> None:
 
 
 def continue_reply(journal, threads, key: str) -> dict | None:
-    """Send the source-link reply. These statuses do not block the morning digest."""
+    """Send the source-link reply. These statuses do not block the morning story."""
 
     posts, revision = journal.read()
     post = posts[key]

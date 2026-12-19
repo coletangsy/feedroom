@@ -11,17 +11,16 @@ from test_writer import HEADLINES, collected, daily_stories, editorial
 
 
 class CardPreviewTests(TestCase):
-    def test_five_edited_items_share_one_order_between_text_cards_and_pngs(self):
-        stories = daily_stories(5)
-        order = [3, 0, 4, 2, 1]
-        reply = {"items": [
-            {"event_id": f"E{index + 1}", "headline": HEADLINES[index],
-             "summary": f"研究介紹{HEADLINES[index]}嘅做法。"}
-            for index in order
-        ]}
+    def test_one_edited_item_shares_text_card_and_png_content(self):
+        stories = daily_stories(3)
+        reply = {
+            "items": [{"event_id": "E2", "headline": HEADLINES[1],
+                       "body": "研究介紹呢項技術嘅實際做法。",
+                       "summary": "研究介紹呢項技術嘅做法。"}],
+        }
         with TemporaryDirectory() as tmp:
             output_dir = Path(tmp) / "cards"
-            images = tuple(output_dir / f"{index + 1:02}.png" for index in range(5))
+            images = (output_dir / "01.png",)
             with (patch("feedroom.cli.collect_from_args", return_value=collected(*stories)),
                   patch("feedroom.writer.complete", return_value=reply),
                   patch("feedroom.cli.render_cards", return_value=images) as render,
@@ -29,16 +28,13 @@ class CardPreviewTests(TestCase):
                 response = cli_json("preview", "--editorial", "--cards-dir", str(output_dir))
         journal.assert_not_called()
         draft = response["draft"]
-        headlines = [HEADLINES[index] for index in order]
-        self.assertEqual(draft["text"].splitlines(), [
-            "2026-11-20 | 每日 AI 摘要", "", *[f"- {title}" for title in headlines],
-        ])
-        self.assertEqual([card["headline"] for card in draft["cards"]], headlines)
-        self.assertEqual([card["source_url"] for card in draft["cards"]], [stories[index]["url"] for index in order])
-        self.assertEqual([card["summary"] for card in draft["cards"]], [item["summary"] for item in reply["items"]])
+        self.assertEqual(draft["text"].splitlines(), [HEADLINES[1], "", "研究介紹呢項技術嘅實際做法。"])
+        self.assertEqual([card["headline"] for card in draft["cards"]], [HEADLINES[1]])
+        self.assertEqual([card["source_url"] for card in draft["cards"]], [stories[1]["url"]])
+        self.assertEqual([card["summary"] for card in draft["cards"]], [reply["items"][0]["summary"]])
         self.assertEqual(response["card_images"], list(map(str, images)))
         rendered_cards, rendered_dir = render.call_args.args
-        self.assertEqual([card.headline for card in rendered_cards], headlines)
+        self.assertEqual([card.headline for card in rendered_cards], [HEADLINES[1]])
         self.assertEqual(rendered_dir, output_dir)
 
     def test_source_preview_limits_excerpts_and_preserves_missing_article_date(self):
@@ -48,7 +44,7 @@ class CardPreviewTests(TestCase):
         self.assertEqual(draft.cards[0].summary, "第一句。第二句。")
         self.assertIsNone(draft.cards[0].source_date)
         self.assertEqual(draft.cards[0].source_url, story["url"])
-        self.assertNotIn("第一句", draft.text)
+        self.assertEqual(draft.text, story["title"])
 
     def test_card_summary_validation_retries_malformed_summaries(self):
         stories = daily_stories(2)

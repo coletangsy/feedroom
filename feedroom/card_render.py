@@ -164,15 +164,16 @@ class _NativeRenderer:
             )
         canvas.paste(logo, (866, 79))
         brand = self.text_layer("untitledagent", size=34, weight="Bold", color=paper)
-        edition = self.text_layer(
-            "一週回看" if weekly else "每日 AI 摘要", size=42, weight="Bold", color=_INK,
-        )
-        if brand is None or edition is None:
+        if brand is None:
             raise OSError("Card header could not be rendered.")
         pill_right = 97 + brand.width + 18
         drawer.rounded_rectangle((79, 79, pill_right, 136), radius=14, fill=_INK)
         canvas.paste(brand, (97, 93), brand)
-        canvas.paste(edition, (pill_right + 24, 88), edition)
+        if weekly:
+            edition = self.text_layer("一週回看", size=42, weight="Bold", color=_INK)
+            if edition is None:
+                raise OSError("Card header could not be rendered.")
+            canvas.paste(edition, (pill_right + 24, 88), edition)
         canvas.paste(layout.metadata, (79, 159), layout.metadata)
         story_top = _WEEKLY_STORY_TOP if weekly else (_DAILY_STORY_TOP + _STORY_BOTTOM - layout.height) // 2
         canvas.paste(layout.headline, (79, story_top), layout.headline)

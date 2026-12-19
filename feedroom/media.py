@@ -5,10 +5,10 @@ import hashlib
 from pathlib import Path
 import struct
 
-from .briefing import MAX_HEADLINES
 from .card_render import CARD_HEIGHT, CARD_WIDTH
 
 
+_MAX_CARDS = 6
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_DIMENSIONS = b"IHDR" + struct.pack(">II", CARD_WIDTH, CARD_HEIGHT)
 _MAX_BYTES = 8 * 1024 * 1024
@@ -59,7 +59,7 @@ class R2Media:
         if day != canonical_day:
             raise MediaError("The run day must use the canonical YYYY-MM-DD format.")
 
-        if not 1 <= len(paths) <= MAX_HEADLINES:
+        if not 1 <= len(paths) <= _MAX_CARDS:
             raise MediaError("Provide between one and six PNG cards.")
 
         cards = []

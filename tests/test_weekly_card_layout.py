@@ -52,6 +52,8 @@ class NativeCardLayoutTests(TestCase):
                     self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
                     self.assertEqual(struct.unpack(">II", header[16:24]), (1080, 1350))
         commands = [request.args[0] for request in render_text.call_args_list]
+        self.assertFalse(any("--text=每日 AI 摘要" in command for command in commands))
+        self.assertEqual(sum("--text=一週回看" in command for command in commands), 2)
         for text in ("第二張卡帶有 literal <b>標記</b> 同罕見字𠵱", "來源 另一來源"):
             self.assertTrue(any(f"--text={text}" in command for command in commands))
         self.assertFalse(any("--markup" in command for command in commands))
