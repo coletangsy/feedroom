@@ -16,6 +16,12 @@ Feedroom is an installable Python package for a daily Hong Kong-dated AI and dat
 | Afternoon paper | Title and Cantonese summary in the post; the arXiv URL is a reply | [Paper preview](README.md#今日讀一篇) |
 | 一週回看 | `YYYY-Www \| 一週回看`, up to three hyphen headlines, and one or two cards per story. Source URLs are a reply | [Weekly caption and card preview](README.md#一週回看) |
 
+## On-demand Insights
+
+`python3 -m feedroom.insights` verifies the configured account and uses GET requests only. It reads the last 30 completed daily account view periods, the current follower count and lifetime metrics for root posts published in the rolling 30-day window. The two view totals cover different populations and time boundaries. This local review runs independently of publication, scheduling and the journal.
+
+The reader interaction rate divides likes, verified external replies, reposts and quotes by lifetime root post views. Shares stay outside the historical formula. The report reads nested replies through the conversation endpoint and requests the follower total separately without date filters. A mismatch between visible reply authors and reported replies leaves attribution blank and the rate unavailable. Missing metrics, incomplete account periods or a latest period at least 24 hours old stop the report.
+
 ## Current deployment
 
 The Mac uses Docker Desktop's `desktop-linux` context, the `feedroom` Compose project, and a versioned `feedroom-cards` image. The `threads-state` volume is mounted at `/data` and holds the SQLite publication journal and the paper shortlist. Cloudflare R2 holds private card media. [Host schedule and state maintenance](README.md#主機排程與發佈紀錄)

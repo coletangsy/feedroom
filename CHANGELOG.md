@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Add a read-only 30-day Threads Insights report, private CSV exports and a repository skill for recurring performance reviews.
+
 ## [v00008] - 2026-12-17
 
 ### Changed
