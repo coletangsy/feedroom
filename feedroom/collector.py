@@ -433,6 +433,42 @@ def github_entries(name: str, repository: str) -> list[dict[str, str]]:
     } for release in payload if not release.get("draft")]
 
 
+def _order_candidates(
+    raw_candidates: list[dict[str, Any]], *, daily_keys: Set[str], published_ids: Set[str],
+) -> list[dict[str, Any]]:
+    """Prioritize covered stories, then alternate news with the reading shortlist."""
+    def rank(item: dict[str, Any]) -> tuple:
+        return (not matches_daily(item, daily_keys), item["section"] != "latest",
+                -item.get("upvotes", 0), -item["score"], item["published_at"])
+
+    ordered, latest, popular, curated = [], [], [], []
+    known_titles: set[str] = set()
+    known_ids: set[str] = set()
+    known_urls: set[str] = set()
+    for item in sorted(raw_candidates, key=rank):
+        story_key = url_story_key(item["url"])
+        if item["id"] in known_ids or item["title_id"] in known_titles or story_key in known_urls:
+            continue
+        covered = matches_daily(item, daily_keys)
+        if item["score"] < 4 and not covered:
+            continue
+        known_titles.add(item["title_id"])
+        known_ids.add(item["id"])
+        known_urls.add(story_key)
+        if covered:
+            ordered.append(item)
+        elif item["section"] == "latest":
+            latest.append(item)
+        elif item["section"] == "reading" and published_ids.isdisjoint((item["id"], item["title_id"], story_key)):
+            papers = curated if item["source"] == DAIR_AI_PAPERS.name else popular
+            papers.append(item)
+
+    reading = [*popular[:1], *curated[:1], *popular[1:], *curated[1:]][:8]
+    for pair in zip_longest(latest, reading):
+        ordered.extend(item for item in pair if item is not None)
+    return ordered
+
+
 def collect(
     lookback_hours: int, max_items: int, reading_lookback_days: int = READING_LOOKBACK_DAYS,
     *, as_of: datetime | None = None, published_ids: Set[str] = frozenset(), include_aggregators: bool = True,
@@ -501,35 +537,7 @@ def collect(
         listed_daily_links = {item["url"] for item in raw_candidates if matches_daily(item, daily_keys)}
         raw_candidates = [item for item in raw_candidates if in_weekly_window(item, week_start, now, daily_keys)]
 
-    def rank(item: dict[str, Any]) -> tuple:
-        return (not matches_daily(item, daily_keys), item["section"] != "latest",
-                -item.get("upvotes", 0), -item["score"], item["published_at"])
-
-    ordered, latest, popular, curated = [], [], [], []
-    known_titles: set[str] = set()
-    known_ids: set[str] = set()
-    known_urls: set[str] = set()
-    for item in sorted(raw_candidates, key=rank):
-        story_key = url_story_key(item["url"])
-        if item["id"] in known_ids or item["title_id"] in known_titles or story_key in known_urls:
-            continue
-        covered = matches_daily(item, daily_keys)
-        if item["score"] < 4 and not covered:
-            continue
-        known_titles.add(item["title_id"])
-        known_ids.add(item["id"])
-        known_urls.add(story_key)
-        if covered:
-            ordered.append(item)
-        elif item["section"] == "latest":
-            latest.append(item)
-        elif item["section"] == "reading" and published_ids.isdisjoint((item["id"], item["title_id"], story_key)):
-            papers = curated if item["source"] == DAIR_AI_PAPERS.name else popular
-            papers.append(item)
-
-    reading = [*popular[:1], *curated[:1], *popular[1:], *curated[1:]][:8]
-    for pair in zip_longest(latest, reading):
-        ordered.extend(item for item in pair if item is not None)
+    ordered = _order_candidates(raw_candidates, daily_keys=daily_keys, published_ids=published_ids)
     result = {"collected_at": now.isoformat().replace("+00:00", "Z"), "lookback_hours": lookback_hours,
               "reading_lookback_days": reading_lookback_days, "candidates": ordered[:max_items], "collection_errors": errors}
     if week_start is not None:
