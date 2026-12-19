@@ -5,20 +5,17 @@ from unittest import TestCase
 from unittest.mock import patch
 from urllib.robotparser import RobotFileParser
 
+from editorial_support import CARD_LINES, HEADLINES, collected, daily_stories, editorial, story
+from feedroom.briefing import select_draft
 from feedroom.collector import candidate, title_id
 from feedroom.evidence import ArticleReader
 from feedroom.weekly_writer import _complete_weekly
 from feedroom.writer import EditorialError, complete, write_draft
 
 
-def story(title, url, summary):
-    return candidate("Fixture", title, url, "2026-11-19T00:00:00Z", summary, 8, section="latest")
-
-
 ARTICLE = story("Open model inference benchmark release", "https://example.com/story", "Researchers report 72% accuracy.")
 ALTERNATE = story("Open model inference benchmark release today", "https://example.org/alternate", "Independent coverage of the benchmark.")
 OTHER = story("Database provider announces backup tool", "https://example.net/other", "The project reports 95% accuracy.")
-COLLECTED_AT = "2026-11-19T17:00:00Z"
 DRAFT = {
     "items": [{
         "event_id": "E1",
@@ -27,26 +24,6 @@ DRAFT = {
     }],
 }
 TEXT = "研究團隊發佈新模型，指準確率有 72%\n\n研究團隊報告準確率有 72%。"
-HEADLINES = ("甲項研究", "乙項研究", "丙項研究", "丁項研究", "戊項研究", "己項研究")
-
-
-def collected(*articles):
-    return {"collected_at": COLLECTED_AT, "collection_errors": [], "candidates": list(articles)}
-
-
-def daily_stories(count):
-    labels = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot")
-    return [story(f"Research topic {labels[index]} report", f"https://example.com/{labels[index]}",
-                  f"Source summary for {labels[index]}.") for index in range(count)]
-
-
-CARD_LINES = {"card_title": "模型評測", "card_focus": "準確率有幾高？"}
-
-
-def editorial(headline="研究團隊發佈新模型", body="呢個結果對實際開發工作有參考價值。", **extra):
-    if "summary" in extra:
-        extra = {**CARD_LINES, **extra}
-    return {"items": [{"event_id": "E1", "headline": headline, "body": body, **extra}]}
 
 
 class WriterTests(TestCase):
@@ -176,17 +153,6 @@ class WriterTests(TestCase):
                 self.assertEqual(sources[0]["title"], primary["title"])
                 self.assertEqual(len(sources), 1 if size < 500 else 2)
 
-    def test_summary_repair_transport_failure_keeps_the_original_caption(self):
-        with patch("feedroom.writer.complete_json", side_effect=[
-            editorial(summary=None), EditorialError("Model unavailable"),
-        ]) as model:
-            draft = write_draft(collected(ARTICLE), set(), include_cards=True)
-        self.assertEqual([req.kwargs["schema_name"] for req in model.call_args_list],
-                         ["threads_post", "daily_card_summaries"])
-        self.assertEqual(draft.text, "研究團隊發佈新模型\n\n呢個結果對實際開發工作有參考價值。")
-        self.assertIsNone(draft.cards[0].summary)
-        self.assertEqual(draft.cards[0].summary_omission_reason, "repair_unavailable")
-
     def test_retries_edition_headers_and_allows_decimal_openings_with_a_question(self):
         valid = editorial("3.5 萬人用過呢個工具", "團隊公布咗用戶數目。你會點量度實際使用情況？")
         for header in ("每日 AI 摘要", "今日最值得留意", "2026-11-20 | 每日 AI 摘要", "- 工具更新"):
@@ -267,6 +233,17 @@ class WriterTests(TestCase):
 
         self.assertEqual(result.source_url, stories[1]["url"])
         self.assertEqual(model.call_args.args[0]["events"][0]["event_id"], "E1")
+
+    def test_seen_alternate_excludes_the_whole_story_before_reading_sources(self):
+        result = collected(ARTICLE, ALTERNATE, OTHER)
+        used = {ALTERNATE["title_id"]}
+        with (patch.object(ArticleReader, "text", return_value="") as read,
+              patch("feedroom.writer.complete", return_value=editorial("資料庫推出備份工具"))):
+            preview = select_draft(result, used)
+            draft = write_draft(result, used)
+        self.assertEqual(preview.source_url, OTHER["url"])
+        self.assertEqual(draft.source_url, OTHER["url"])
+        read.assert_called_once_with(OTHER["url"])
 
     def test_retries_duplicate_event_selection(self):
         stories = daily_stories(2)

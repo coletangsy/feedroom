@@ -4,20 +4,16 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from cli_support import cli_json
+from editorial_support import HEADLINES, collected, daily_stories, editorial
 from feedroom.briefing import select_draft
 from feedroom.cli import main
 from feedroom.writer import EditorialError, write_draft
-from test_writer import CARD_LINES, HEADLINES, collected, daily_stories, editorial
 
 
 class CardPreviewTests(TestCase):
     def test_one_edited_item_shares_text_card_and_png_content(self):
         stories = daily_stories(3)
-        reply = {
-            "items": [{**CARD_LINES, "event_id": "E2", "headline": HEADLINES[1],
-                       "body": "研究介紹呢項技術嘅實際做法。",
-                       "summary": "研究介紹呢項技術嘅做法。"}],
-        }
+        reply = editorial(HEADLINES[1], "研究介紹呢項技術嘅實際做法。", event_id="E2", summary="研究介紹呢項技術嘅做法。")
         with TemporaryDirectory() as tmp:
             output_dir = Path(tmp) / "cards"
             images = (output_dir / "01.png",)
@@ -50,7 +46,7 @@ class CardPreviewTests(TestCase):
         stories = daily_stories(2)
         stories[0]["summary_or_snippet"] = "The first model achieves 72% accuracy."
         stories[1]["summary_or_snippet"] = "The second model achieves 95% accuracy."
-        valid_item = {**CARD_LINES, **editorial(HEADLINES[0])["items"][0], "summary": "模型準確率有 72%。"}
+        valid_item = editorial(HEADLINES[0], summary="模型準確率有 72%。")["items"][0]
         for wrong in ("not a Cantonese sentence", "第一句。第二句。第三句。"):
             with (self.subTest(summary=wrong),
                   patch("feedroom.writer.complete_json", side_effect=[
@@ -64,7 +60,7 @@ class CardPreviewTests(TestCase):
 
     def test_failed_targeted_repairs_leave_the_reason_on_the_card(self):
         story = daily_stories(1)[0]
-        initial = {"items": [{**CARD_LINES, **editorial(HEADLINES[0])["items"][0], "summary": None}]}
+        initial = editorial(HEADLINES[0], summary=None)
         for repair, reason in (
             ({"E1": None}, "model_returned_null"), ({"E9": "其他事件。"}, "invalid_repair_response"),
             ({"E1": "第一句。第二句。第三句。"}, "invalid_summary"),
@@ -73,7 +69,10 @@ class CardPreviewTests(TestCase):
             with self.subTest(reason=reason), patch("feedroom.writer.complete_json",
                                                   side_effect=[initial, repair, repair]) as model:
                 draft = write_draft(collected(story), set(), include_cards=True)
-                self.assertEqual(model.call_count, 2 if reason == "repair_unavailable" else 3)
+                attempts = 1 if reason == "repair_unavailable" else 2
+                self.assertEqual([req.kwargs["schema_name"] for req in model.call_args_list],
+                                 ["threads_post", *(["daily_card_summaries"] * attempts)])
+                self.assertEqual(draft.text, f"{HEADLINES[0]}\n\n{initial['items'][0]['body']}")
                 self.assertEqual(len(draft.cards), 1)
                 self.assertIsNone(draft.cards[0].summary)
                 self.assertEqual(draft.cards[0].summary_omission_reason, reason)
