@@ -1,0 +1,4 @@
+interface:
+  display_name: "Feedroom Insights"
+  short_description: "Review the latest 30 days of Threads performance"
+  default_prompt: "Use $feedroom-insights to refresh and review the last 30 days of Threads performance."

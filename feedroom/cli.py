@@ -127,11 +127,11 @@ def main(argv: list[str] | None = None) -> int:
         command = commands.add_parser(name)
         add_arguments(command, replay=name != "publish")
         if name == "preview":
-            command.add_argument("--cards-dir", type=Path, help="Render one PNG per selected headline into a new directory.")
+            command.add_argument("--cards-dir", type=Path, help="Render one PNG for the selected story into a new directory.")
             command.add_argument("--candidates", type=Path, help="Read an existing collector JSON file.")
-            command.add_argument("--editorial", action="store_true", help="Write and validate a Cantonese headline digest through OpenRouter.")
+            command.add_argument("--editorial", action="store_true", help="Write and validate one Cantonese story through OpenRouter.")
         if name == "publish":
-            command.add_argument("--with-cards", action="store_true", help="Render and publish news cards via a private R2 media bucket.")
+            command.add_argument("--with-cards", action="store_true", help="Render and publish one news card via a private R2 media bucket.")
     weekly = commands.add_parser("weekly-preview", help="Preview a Cantonese weekly digest and optional PNG cards.")
     weekly.add_argument("--as-of", required=True, help="Cutoff as an ISO timestamp with a time zone.")
     weekly.add_argument("--account", default=os.environ.get("THREADS_ACCOUNT_ID"), help="Account in the daily SQLite journal.")

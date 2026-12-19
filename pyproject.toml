@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "feedroom"
 version = "0.1.0"
-description = "Publish a daily Threads digest of sourced AI and data science headlines"
+description = "Publish a daily Threads story about AI and data science"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["trafilatura>=2,<3"]

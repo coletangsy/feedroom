@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
 from .briefing import (
-    MAX_CARD_SUMMARY, MAX_HEADLINES, SENTENCE_END, CardDraft, Draft, SelectedStory, build_draft, format_post, preview_day,
+    MAX_CARD_SUMMARY, MAX_POST_CHARS, SENTENCE_END, CardDraft, Draft, daily_draft, thread_length,
 )
 from .collector import DAILY_PAPERS, DAIR_AI_PAPERS
 from .evidence import ArticleReader, group_stories, source_evidence, story_keys
@@ -19,6 +19,7 @@ UNSAFE_TEXT = re.compile(r"https?\s*[:：]|www\.|[\x00-\x1f\x7f-\x9f\u2028\u2029
 SIMPLIFIED = set("风买开发这说数据实权写软稳进选览优项网络页领结论报术应转让识压测验学与现层显样众获类关读书质访")
 CANTONESE = re.compile(r"[\u3400-\u9fff]")
 MAX_EDITORIAL_HEADLINE = 40
+CARD_LINE_HARD_LIMIT = 14
 
 
 class EditorialError(RuntimeError):
@@ -106,8 +107,12 @@ def complete(payload: dict, feedback: str | None, *, include_cards: bool = False
     card_fields = {}
     if include_cards:
         prompt += "\n\n" + read_prompt("cards")
-        card_fields["summary"] = {"type": ["string", "null"]}
-    schema = headline_items_schema(MAX_HEADLINES, **card_fields)
+        card_fields.update(
+            card_title={"type": "string"},
+            card_focus={"type": "string"},
+            summary={"type": ["string", "null"]},
+        )
+    schema = headline_items_schema(1, body={"type": "string"}, **card_fields)
     return complete_json(prompt, payload, feedback, schema_name="threads_post", schema=schema)
 
 
@@ -139,90 +144,107 @@ def validate_summary(value: str | None, headline: str) -> str | None:
     return summary
 
 
-def card_summary(value: str | None, headline: str) -> tuple[str | None, str | None]:
+def card_summary(value: str | None, headline: str, card_headline: str) -> tuple[str | None, str | None]:
     summary = validate_summary(value, headline)
+    if summary and any(summary.rstrip("。！？.!?") == line.rstrip("。！？.!?") for line in card_headline.splitlines()):
+        raise EditorialError("Add a detail beyond both card lines, or return null.")
     return summary, "model_returned_null" if summary is None else None
 
 
-def validate(
-    reply: dict,
-    groups: dict,
-    day: str,
-    *,
-    include_cards: bool = False,
-    final: bool = False,
-) -> Draft | None:
-    items = validate_items(reply, MAX_HEADLINES)
-    selected = []
-    selected_keys = set()
-    fields = {"event_id", "headline", "summary"} if include_cards else {"event_id", "headline"}
-    for item in items:
-        try:
-            if not isinstance(item, dict) or set(item) != fields or not isinstance(item["headline"], str):
-                raise EditorialError("Return the requested fields for each item.")
-            event = item["event_id"]
-            if not isinstance(event, str) or event not in groups:
-                raise EditorialError("Select an event ID from the supplied evidence.")
-            group = groups[event]
-            keys = {key for article in group for key in story_keys(article)}
-            if selected_keys & keys:
-                raise EditorialError("Select each event only once.")
-            headline = item["headline"].strip()
-            validate_headline(headline)
-            summary, reason = card_summary(item["summary"], headline) if include_cards else (None, None)
-        except EditorialError:
-            if not final:
-                raise
-            continue
-        if final and format_post([*(story.headline for story in selected), headline], day) is None:
-            continue
-        selected.append(SelectedStory(headline, group, summary, reason))
-        selected_keys.update(keys)
+def card_line_length(value: str) -> float:
+    """Estimate a compact card line in CJK equivalents, with ASCII at half width."""
 
-    if not selected:
-        return None
-    draft = build_draft(selected, day, made_with_ai=True, include_cards=include_cards)
-    if draft is None:
-        raise EditorialError("Shorten the headlines to fit together within the Threads limit of 500 characters.")
+    return sum(0.5 if ord(char) < 128 else 1 for char in value)
+
+
+def validate_card_line(value: object, label: str) -> str:
+    if not isinstance(value, str):
+        raise EditorialError(f"{label} must be a single-line string.")
+    value = value.strip()
+    if not value or DAILY_PREFIX.match(value):
+        raise EditorialError(f"{label} must be a non-empty line without bullets or edition labels.")
+    if UNSAFE_TEXT.search(value) or not (CANTONESE.search(value) or re.search(r"[A-Za-z0-9]", value)):
+        raise EditorialError(f"{label} must be plain Traditional Chinese text with supported technical terms.")
+    if not SIMPLIFIED.isdisjoint(value):
+        raise EditorialError(f"{label} must use Traditional Chinese characters.")
+    if card_line_length(value) > CARD_LINE_HARD_LIMIT:
+        raise EditorialError(f"Shorten {label} to at most {CARD_LINE_HARD_LIMIT} CJK equivalents.")
+    return value
+
+
+DAILY_PREFIX = re.compile(r"^(?:[•●▪#]|[-+–—]|\d+(?:[)､、]|\.(?!\d))|\d{4}-\d{2}-\d{2}|每日 AI 摘要|今日最值得留意)")
+
+
+def validate_story(item: dict, groups: dict, *, include_cards: bool) -> Draft:
+    fields = {"event_id", "headline", "body"}
+    if include_cards:
+        fields.update(("card_title", "card_focus", "summary"))
+    if not isinstance(item, dict) or set(item) != fields or not all(
+        isinstance(item[k], str) for k in ("event_id", "headline", "body")
+    ):
+        raise EditorialError("Return the requested fields for one story.")
+    event = item["event_id"]
+    if event not in groups:
+        raise EditorialError("Select an event ID from the supplied evidence.")
+    headline, body = item["headline"].strip(), item["body"].strip()
+    validate_headline(headline)
+    if DAILY_PREFIX.match(headline) or DAILY_PREFIX.match(body):
+        raise EditorialError("Start directly with the story. Omit date headers, edition labels and bullets.")
+    if (not is_traditional_chinese(body) or UNSAFE_TEXT.search(body)
+            or not has_complete_sentences(body, 4)
+            or body.rstrip("。！？.!?") == headline.rstrip("。！？.!?")):
+        raise EditorialError("Add original context in one to four complete Traditional Chinese sentences on one line.")
+    card_headline = None
+    if include_cards:
+        card_title = validate_card_line(item["card_title"], "card_title")
+        card_focus = validate_card_line(item["card_focus"], "card_focus")
+        if card_title == card_focus or not CANTONESE.search(card_title + card_focus):
+            raise EditorialError("Use two distinct lines with Hong Kong Cantonese in the card title.")
+        card_headline = f"{card_title}\n{card_focus}"
+        summary, reason = card_summary(item["summary"], headline, card_headline)
+    else:
+        summary, reason = None, None
+    draft = daily_draft(groups[event], headline, body=body, include_cards=include_cards,
+                        summary=summary, reason=reason, card_headline=card_headline)
+    if thread_length(draft.text) > MAX_POST_CHARS:
+        raise EditorialError("Shorten the post to fit the Threads limit of 500 characters.")
     return draft
 
 
-def repair_card_summaries(draft: CardDraft, items: list[dict], evidence: dict, attempts: int) -> CardDraft:
-    cards = {item["event_id"]: card for item, card in zip(items, draft.cards, strict=True)}
-    previous = {item["event_id"]: item["summary"] for item in items}
+def repair_card_summary(draft: CardDraft, item: dict, evidence: dict, attempts: int) -> CardDraft:
+    card, = draft.cards
+    if card.summary is not None:
+        return draft
+    event = item["event_id"]
+    schema = object_schema(**{event: {"type": ["string", "null"]}})
+    previous = None
     feedback = None
     for _ in range(attempts):
-        pending = {event: card for event, card in cards.items() if card.summary is None}
-        if not pending:
-            break
         payload = {"cards": {event: {
-            "headline": card.headline, "source": evidence[event][0],
-            "previous_summary": previous[event], "reason": card.summary_omission_reason,
-        } for event, card in pending.items()}}
-        schema = object_schema(**{event: {"type": ["string", "null"]} for event in pending})
+            "headline": card.headline, "body": item["body"], "source": evidence[event][0],
+            "previous_summary": previous, "reason": card.summary_omission_reason,
+        }}}
         try:
-            reply = complete_json(read_prompt("card-repair") + "\n" + read_prompt("cards"), payload, feedback,
+            reply = complete_json(read_prompt("card-repair"), payload, feedback,
                                   schema_name="daily_card_summaries", schema=schema)
         except EditorialError:
-            for event, card in pending.items():
-                cards[event] = replace(card, summary_omission_reason="repair_unavailable")
+            card = replace(card, summary_omission_reason="repair_unavailable")
             break
-        if not isinstance(reply, dict) or reply.keys() != pending.keys():
-            for event, card in pending.items():
-                cards[event] = replace(card, summary_omission_reason="invalid_repair_response")
-            feedback = "Return exactly the requested event IDs."
+        if not isinstance(reply, dict) or set(reply) != {event}:
+            card = replace(card, summary_omission_reason="invalid_repair_response")
+            feedback = "Return exactly the requested event ID."
             continue
-        previous = reply
-        errors = []
-        for event, card in pending.items():
-            try:
-                summary, reason = card_summary(reply[event], card.headline)
-            except EditorialError as error:
-                summary, reason = None, "invalid_summary"
-                errors.append(f"{event}: {error}")
-            cards[event] = replace(card, summary=summary, summary_omission_reason=reason)
-        feedback = " ".join(errors) or None
-    return replace(draft, cards=tuple(cards.values()))
+        previous = reply[event]
+        try:
+            summary, reason = card_summary(previous, item["headline"], card.headline)
+            feedback = None
+        except EditorialError as error:
+            summary, reason = None, "invalid_summary"
+            feedback = str(error)
+        card = replace(card, summary=summary, summary_omission_reason=reason)
+        if summary is not None:
+            break
+    return replace(draft, cards=(card,))
 
 
 def write_draft(
@@ -252,7 +274,6 @@ def write_draft(
     if not groups:
         return None
 
-    day = day or preview_day(result.get("collected_at"))
     payload = {"collected_at": result.get("collected_at"), "events": [
         {"event_id": event, "lane": groups[event][0]["section"], "sources": sources}
         for event, sources in evidence.items()
@@ -262,11 +283,20 @@ def write_draft(
         reply = complete(payload, feedback, include_cards=include_cards)
         final = remaining == 0
         try:
-            draft = validate(reply, groups, day, include_cards=include_cards, final=final)
+            items = validate_items(reply, 1)
         except EditorialError as error:
             feedback = str(error)
             continue
+        if not items:
+            return None
+        try:
+            draft = validate_story(items[0], groups, include_cards=include_cards)
+        except EditorialError as error:
+            if final:
+                return None
+            feedback = str(error)
+            continue
         if isinstance(draft, CardDraft) and not final:
-            return repair_card_summaries(draft, reply["items"], evidence, remaining)
+            return repair_card_summary(draft, items[0], evidence, remaining)
         return draft
     raise EditorialError(f"Draft failed validation. {feedback}")

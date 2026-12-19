@@ -47,7 +47,12 @@ def prepare_card_post(journal, threads, media, day: str, posts: dict, revision: 
     urls = ()
     if len(cards) == 1 or len(children) < len(cards):
         with TemporaryDirectory() as temp:
-            paths = render_cards(cards, Path(temp) / "cards", weekly=day.endswith(":weekly"))
+            output = Path(temp) / "cards"
+            if ":" not in day and (len(cards) > 1 or post["text"].startswith(f"{day} | 每日 AI 摘要\n")):
+                # Keep the original layout when resuming an interrupted roundup.
+                paths = render_cards(cards, output, legacy_daily=True)
+            else:
+                paths = render_cards(cards, output, weekly=day.endswith(":weekly"))
             urls = media.upload(day.partition(":")[0], paths)
 
     if len(cards) == 1:
@@ -176,7 +181,7 @@ def save_reply(journal, day: str, reply_post_id: str) -> None:
 
 
 def continue_reply(journal, threads, key: str) -> dict | None:
-    """Send the source-link reply. These statuses do not block the morning digest."""
+    """Send the source-link reply. These statuses do not block the morning story."""
 
     posts, revision = journal.read()
     post = posts[key]

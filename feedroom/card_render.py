@@ -28,6 +28,7 @@ _DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
 ASSETS = Path(__file__).with_name("card_assets")
 _INK = "#17161a"
 _DAILY_PAPER = "#eee8db"
+_ACCENT = "#99442b"
 _DAILY_QUIET = "#524c44"
 _WEEKLY_PAPER = "#e7ebdf"
 _WEEKLY_QUIET = "#3e4b40"
@@ -47,7 +48,8 @@ class _CardLayout:
 class _NativeRenderer:
     """Compose Pango text layers and Pillow images without a browser runtime."""
 
-    def __init__(self, text_path: Path):
+    def __init__(self, text_path: Path, *, legacy_daily: bool = False):
+        self.legacy_daily = legacy_daily
         try:
             from PIL import Image, ImageChops, ImageDraw, ImageEnhance
         except ImportError as error:
@@ -164,15 +166,17 @@ class _NativeRenderer:
             )
         canvas.paste(logo, (866, 79))
         brand = self.text_layer("untitledagent", size=34, weight="Bold", color=paper)
-        edition = self.text_layer(
-            "一週回看" if weekly else "每日 AI 摘要", size=42, weight="Bold", color=_INK,
-        )
-        if brand is None or edition is None:
+        if brand is None:
             raise OSError("Card header could not be rendered.")
         pill_right = 97 + brand.width + 18
         drawer.rounded_rectangle((79, 79, pill_right, 136), radius=14, fill=_INK)
         canvas.paste(brand, (97, 93), brand)
-        canvas.paste(edition, (pill_right + 24, 88), edition)
+        if weekly or self.legacy_daily:
+            label = "一週回看" if weekly else "每日 AI 摘要"
+            edition = self.text_layer(label, size=42, weight="Bold", color=_INK)
+            if edition is None:
+                raise OSError("Card header could not be rendered.")
+            canvas.paste(edition, (pill_right + 24, 88), edition)
         canvas.paste(layout.metadata, (79, 159), layout.metadata)
         story_top = _WEEKLY_STORY_TOP if weekly else (_DAILY_STORY_TOP + _STORY_BOTTOM - layout.height) // 2
         canvas.paste(layout.headline, (79, story_top), layout.headline)
@@ -180,16 +184,89 @@ class _NativeRenderer:
             canvas.paste(layout.summary, (79, story_top + layout.headline.height + _STORY_GAP), layout.summary)
         return canvas
 
+    def _highlight(self, item: Card) -> PillowImage:
+        """Fit both editorial lines at one size without breaking a phrase."""
+        lines = item.headline.split("\n")
+        if len(lines) != 2 or not all(line.strip() for line in lines):
+            raise ValueError("A highlight card needs two non-empty lines.")
+        size = 83
+        while size >= 40:
+            lead = self.text_layer(lines[0], size=size, weight="Bold", color=_INK)
+            focus = self.text_layer(lines[1], size=size, weight="Bold", color=_ACCENT)
+            if lead is None or focus is None:
+                raise ValueError("Card title could not be rendered.")
+            width = max(lead.width, focus.width)
+            if width <= _TEXT_WIDTH:
+                break
+            size = min(size - 1, size * _TEXT_WIDTH // width)
+        else:
+            raise ValueError("Card title is too wide for two lines.")
+
+        height = lead.height + size // 3 + focus.height
+        summary = None
+        if item.summary:
+            # Keep model identifiers and paired status codes intact on the card.
+            text = re.sub(r"(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])", "‑", item.summary)
+            text = re.sub(r"(?<=[A-Za-z0-9_])([／/])(?=[A-Za-z0-9_])", "\u2060" + r"\1" + "\u2060", text)
+            for font_size in range(48, 31, -2):
+                summary = self.text_layer(text, size=font_size, color="#433f39",
+                                          width=_TEXT_WIDTH, spacing=font_size // 3)
+                if not summary or summary.width > _TEXT_WIDTH or height + 66 + summary.height > 900:
+                    continue
+                # Avoid a final line containing only one or two characters.
+                if font_size > 32 and summary.height > 2 * font_size:
+                    tail = summary.crop((0, summary.height - font_size, summary.width, summary.height))
+                    if tail.getbbox()[2] < _TEXT_WIDTH // 4:
+                        continue
+                height += 66 + summary.height
+                break
+            else:
+                raise ValueError("Card summary does not fit.")
+
+        canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), _DAILY_PAPER)
+        draw = self.ImageDraw.Draw(canvas)
+        left, right = _CARD_PADDING, CARD_WIDTH - _CARD_PADDING
+        brand = self.text_layer("untitledagent", size=43, weight="Bold", color=_INK)
+        if brand is None:
+            raise OSError("Card header could not be rendered.")
+        draw.rectangle((left, 104, left + 10, 147), fill=_ACCENT)
+        canvas.paste(brand, (left + 34, 126 - brand.height // 2), brand)
+        canvas.paste(self.logo.resize((108, 108)), (right - 108, 72))
+        y = 670 - height // 2
+        canvas.paste(lead, (left, y), lead)
+        y += lead.height + size // 3
+        canvas.paste(focus, (left, y), focus)
+        if summary:
+            canvas.paste(summary, (left, y + focus.height + 66), summary)
+
+        draw.line((left, 1187, right, 1187), fill="#b3a99b", width=2)
+        date = self.text_layer(self._date(item.source_date), size=34, color=_DAILY_QUIET)
+        if date:
+            canvas.paste(date, (right - date.width, 1248 - date.height // 2), date)
+        available = _TEXT_WIDTH - (date.width + 36 if date else 0)
+        for font_size in (34, 30, 26):
+            source = self.text_layer(item.source_name, size=font_size, weight="Bold",
+                                     width=available, color=_DAILY_QUIET)
+            if source and source.height <= 90 and source.width <= available:
+                canvas.paste(source, (left, 1248 - source.height // 2), source)
+                return canvas
+        raise ValueError("Card source does not fit in the footer.")
+
     def render(
         self, item: Card, destination: Path, *, weekly: bool, headline_size: int | None = None,
     ) -> None:
-        layout = self._layout(item, weekly=weekly, headline_size=headline_size)
-        self._compose(layout, weekly=weekly).save(destination, format="PNG")
+        if not weekly and not self.legacy_daily and "\n" in item.headline:
+            canvas = self._highlight(item)
+        else:
+            layout = self._layout(item, weekly=weekly, headline_size=headline_size)
+            canvas = self._compose(layout, weekly=weekly)
+        canvas.save(destination, format="PNG")
         if destination.stat().st_size == 0:
             raise OSError(f"Renderer created an empty image: {destination}")
 
 
-def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = False) -> tuple[Path, ...]:
+def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = False,
+                 legacy_daily: bool = False) -> tuple[Path, ...]:
     """Render one image per card in order and atomically finalize the batch."""
     cards = tuple(cards)
     if not cards:
@@ -203,7 +280,7 @@ def render_cards(cards: tuple[Card, ...], output_dir: Path, *, weekly: bool = Fa
         work = Path(temporary)
         staging = work / "cards"
         staging.mkdir()
-        renderer = _NativeRenderer(work / "text.png")
+        renderer = _NativeRenderer(work / "text.png", legacy_daily=legacy_daily)
         paths = []
         if weekly:
             groups = (

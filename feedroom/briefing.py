@@ -1,17 +1,16 @@
-"""Build a daily Threads post from sourced headlines."""
+"""Build a daily Threads post from one source-backed story."""
 
 import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from typing import Any
 
 from .collector import COVERAGE_SOURCES, parse_date, title_id
 from .evidence import URL_TEXT, group_stories, story_keys
 
 HKT = timezone(timedelta(hours=8), "HKT")
-MAX_HEADLINES = 6
 MAX_POST_CHARS = 500
 MAX_CARD_SUMMARY = 160
 SENTENCE_END = re.compile(r"[。！？]+|[.!?]+(?=\s|$)")
@@ -26,14 +25,6 @@ class Draft:
     made_with_ai: bool = False
     source_url: str | None = None
     source_urls: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class SelectedStory:
-    headline: str
-    group: list[dict[str, Any]]
-    summary: str | None = None
-    summary_omission_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -77,18 +68,9 @@ def build_card(headline: str, article: dict[str, Any], summary: str | None,
                 summary_omission_reason)
 
 
-def preview_day(collected_at: str | None) -> str:
-    collected = parse_date(collected_at) if isinstance(collected_at, str) else None
-    return (collected or datetime.now(UTC)).astimezone(HKT).date().isoformat()
-
-
 def format_caption(heading: str, headlines: Iterable[str], *, limit: int | None = None) -> str | None:
     text = "\n".join([heading, "", *(f"- {headline}" for headline in headlines)])
     return text if limit is None or thread_length(text) <= limit else None
-
-
-def format_post(headlines: list[str], day: str) -> str | None:
-    return format_caption(f"{day} | 每日 AI 摘要", headlines, limit=MAX_POST_CHARS)
 
 
 def thread_length(text: str) -> int:
@@ -98,40 +80,26 @@ def thread_length(text: str) -> int:
     return sum(len(char.encode()) if unicodedata.category(char).startswith("S") else 1 for char in text)
 
 
-def build_draft(
-    selected: list[SelectedStory], day: str, *, made_with_ai: bool = False, include_cards: bool = False,
-) -> Draft | None:
-    if not selected:
-        return None
-    text = format_post([story.headline for story in selected], day)
-    if text is None:
-        return None
-    sources = [(story.group[0], story.group) for story in selected]
-    cards = tuple(build_card(story.headline, story.group[0], story.summary, story.summary_omission_reason)
-                  for story in selected) if include_cards else ()
-    return assemble_draft(text, sources, title_id(sources[0][0]["title"]), cards, made_with_ai=made_with_ai)
+def daily_draft(group: list[dict], headline: str, *, body: str | None = None,
+                include_cards: bool = False, summary: str | None = None,
+                reason: str | None = None, card_headline: str | None = None) -> Draft:
+    article = group[0]
+    text = f"{headline}\n\n{body}" if body else headline
+    cards = (build_card(card_headline or headline, article, summary, reason),) if include_cards else ()
+    return assemble_draft(text, [(article, group)], title_id(article["title"]), cards, made_with_ai=body is not None)
 
 
 def select_draft(
     result: dict[str, Any], used: set[str], *, day: str | None = None, include_cards: bool = False,
 ) -> Draft | None:
-    day = day or preview_day(result.get("collected_at"))
     candidates = sorted(result["candidates"], key=lambda item: item["section"] != "latest")
-    selected = []
-    blocked = set(used)
     for group in group_stories(candidates):
-        keys = {key for item in group for key in story_keys(item)}
-        if blocked & keys:
+        if any(used & story_keys(item) for item in group):
             continue
-        headlines = [story.headline for story in selected]
         for item in group:
             title = " ".join(item["title"].split())
-            if title and item["summary_or_snippet"].strip() and format_post([*headlines, title], day):
+            if title and item["summary_or_snippet"].strip() and thread_length(title) <= MAX_POST_CHARS:
                 primary_first = [item, *(other for other in group if other is not item)]
                 summary = source_summary(item["summary_or_snippet"]) if include_cards else None
-                selected.append(SelectedStory(title, primary_first, summary))
-                blocked.update(keys)
-                break
-        if len(selected) == MAX_HEADLINES:
-            break
-    return build_draft(selected, day, include_cards=include_cards)
+                return daily_draft(primary_first, title, include_cards=include_cards, summary=summary)
+    return None
