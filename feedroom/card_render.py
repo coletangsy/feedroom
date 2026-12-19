@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import groupby
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ _DAILY_STORY_TOP = 264
 _WEEKLY_STORY_TOP = 364
 _STORY_BOTTOM = CARD_HEIGHT - _CARD_PADDING - 50
 _STORY_GAP = 43
+_HIGHLIGHT_SUMMARY_GAP = 66
 _DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
 ASSETS = Path(__file__).with_name("card_assets")
 _INK = "#17161a"
@@ -116,27 +118,27 @@ class _NativeRenderer:
         match = _DATE.match(value)
         return match[1] if match else value
 
-    def _metadata(self, item: Card, *, size: int, color: str):
-        date = self._date(item.source_date)
-        text = f"{date} · 來源 {item.source_name.strip()}" if date else f"來源 {item.source_name.strip()}"
-        return self.text_layer(text, size=size, color=color, width=755)
-
     def _layout(self, item: Card, *, weekly: bool, headline_size: int | None = None) -> _CardLayout:
         quiet = _WEEKLY_QUIET if weekly else _DAILY_QUIET
         current_headline_size = headline_size or 97
         summary_size = 50
         metadata_size = 38
         max_height = _STORY_BOTTOM - (_WEEKLY_STORY_TOP if weekly else _DAILY_STORY_TOP)
+        date = self._date(item.source_date)
+        source = f"來源 {item.source_name.strip()}"
+        attribution = f"{date} · {source}" if date else source
+        # Only one size changes per pass. Reuse the other two layers for this layout.
+        layer = lru_cache(maxsize=3)(self.text_layer)
         while True:
-            headline = self.text_layer(
+            headline = layer(
                 item.headline.strip(), size=current_headline_size, weight="Bold",
                 color=_INK, width=_TEXT_WIDTH,
             )
-            summary = self.text_layer(
+            summary = layer(
                 (item.summary or "").strip(), size=summary_size, color=quiet,
                 width=_TEXT_WIDTH, spacing=12,
             )
-            metadata = self._metadata(item, size=metadata_size, color=quiet)
+            metadata = layer(attribution, size=metadata_size, color=quiet, width=755)
             if headline is None:
                 raise ValueError("Card headline cannot be empty.")
             height = headline.height + (_STORY_GAP + summary.height if summary is not None else 0)
@@ -184,9 +186,9 @@ class _NativeRenderer:
             canvas.paste(layout.summary, (79, story_top + layout.headline.height + _STORY_GAP), layout.summary)
         return canvas
 
-    def _highlight(self, item: Card) -> PillowImage:
+    def _highlight_title(self, headline: str) -> tuple[PillowImage, PillowImage, int]:
         """Fit both editorial lines at one size without breaking a phrase."""
-        lines = item.headline.split("\n")
+        lines = headline.split("\n")
         if len(lines) != 2 or not all(line.strip() for line in lines):
             raise ValueError("A highlight card needs two non-empty lines.")
         size = 83
@@ -197,31 +199,34 @@ class _NativeRenderer:
                 raise ValueError("Card title could not be rendered.")
             width = max(lead.width, focus.width)
             if width <= _TEXT_WIDTH:
-                break
+                return lead, focus, size // 3
             size = min(size - 1, size * _TEXT_WIDTH // width)
-        else:
-            raise ValueError("Card title is too wide for two lines.")
+        raise ValueError("Card title is too wide for two lines.")
 
-        height = lead.height + size // 3 + focus.height
+    def _highlight_summary(self, text: str, max_height: int) -> PillowImage:
+        # Keep model identifiers and paired status codes intact on the card.
+        text = re.sub(r"(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])", "‑", text)
+        text = re.sub(r"(?<=[A-Za-z0-9_])([／/])(?=[A-Za-z0-9_])", "\u2060" + r"\1" + "\u2060", text)
+        for font_size in range(48, 31, -2):
+            summary = self.text_layer(text, size=font_size, color="#433f39",
+                                      width=_TEXT_WIDTH, spacing=font_size // 3)
+            if not summary or summary.width > _TEXT_WIDTH or summary.height > max_height:
+                continue
+            # Avoid a final line containing only one or two characters.
+            if font_size > 32 and summary.height > 2 * font_size:
+                tail = summary.crop((0, summary.height - font_size, summary.width, summary.height))
+                if tail.getbbox()[2] < _TEXT_WIDTH // 4:
+                    continue
+            return summary
+        raise ValueError("Card summary does not fit.")
+
+    def _highlight(self, item: Card) -> PillowImage:
+        lead, focus, gap = self._highlight_title(item.headline)
+        height = lead.height + gap + focus.height
         summary = None
         if item.summary:
-            # Keep model identifiers and paired status codes intact on the card.
-            text = re.sub(r"(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])", "‑", item.summary)
-            text = re.sub(r"(?<=[A-Za-z0-9_])([／/])(?=[A-Za-z0-9_])", "\u2060" + r"\1" + "\u2060", text)
-            for font_size in range(48, 31, -2):
-                summary = self.text_layer(text, size=font_size, color="#433f39",
-                                          width=_TEXT_WIDTH, spacing=font_size // 3)
-                if not summary or summary.width > _TEXT_WIDTH or height + 66 + summary.height > 900:
-                    continue
-                # Avoid a final line containing only one or two characters.
-                if font_size > 32 and summary.height > 2 * font_size:
-                    tail = summary.crop((0, summary.height - font_size, summary.width, summary.height))
-                    if tail.getbbox()[2] < _TEXT_WIDTH // 4:
-                        continue
-                height += 66 + summary.height
-                break
-            else:
-                raise ValueError("Card summary does not fit.")
+            summary = self._highlight_summary(item.summary, 900 - height - _HIGHLIGHT_SUMMARY_GAP)
+            height += _HIGHLIGHT_SUMMARY_GAP + summary.height
 
         canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), _DAILY_PAPER)
         draw = self.ImageDraw.Draw(canvas)
@@ -234,10 +239,10 @@ class _NativeRenderer:
         canvas.paste(self.logo.resize((108, 108)), (right - 108, 72))
         y = 670 - height // 2
         canvas.paste(lead, (left, y), lead)
-        y += lead.height + size // 3
+        y += lead.height + gap
         canvas.paste(focus, (left, y), focus)
         if summary:
-            canvas.paste(summary, (left, y + focus.height + 66), summary)
+            canvas.paste(summary, (left, y + focus.height + _HIGHLIGHT_SUMMARY_GAP), summary)
 
         draw.line((left, 1187, right, 1187), fill="#b3a99b", width=2)
         date = self.text_layer(self._date(item.source_date), size=34, color=_DAILY_QUIET)

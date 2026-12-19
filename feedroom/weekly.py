@@ -6,8 +6,8 @@ from urllib.parse import urlsplit
 
 from .briefing import HKT
 from .collector import (
-    COVERAGE_SOURCES, DAILY_PAPERS, canonical_url, in_weekly_window, is_article_url, item_id, url_story_key,
-    matches_daily, title_id,
+    COVERAGE_SOURCES, DAILY_PAPERS, MIN_HF_UPVOTES, canonical_url, in_weekly_window, is_article_url,
+    item_id, matches_daily, title_id, url_story_key,
 )
 from .evidence import ARTICLE_HOSTS, group_stories
 from .journal import read_posts as daily_posts
@@ -40,7 +40,7 @@ def has_original_source(item: dict) -> bool:
     # Issue, coverage and submission dates do not establish the article's date.
     source = item["source"]
     return source not in COVERAGE_SOURCES and (
-        item["section"] == "latest" or (source == DAILY_PAPERS and item.get("upvotes", 0) >= 100)
+        item["section"] == "latest" or (source == DAILY_PAPERS and item.get("upvotes", 0) >= MIN_HF_UPVOTES)
     )
 
 

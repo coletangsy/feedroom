@@ -60,6 +60,8 @@ The preview JSON includes the source name, supported date and original URL for e
 
 Card publishing uses a private R2 bucket with separate credentials for media. Each key includes the Hong Kong run date, headline position and SHA-256 content hash under `threads/YYYY-MM-DD/`. Meta fetches each PNG through a one-hour signed GET URL. Feedroom saves card content, acknowledged image child IDs and the chosen parent container in the shared publishing journal. Signed URLs are only used during media creation. For multiple cards, retries resume from the saved children, and the publisher waits for those images before creating the carousel parent. If a child creation response is lost, that unpublished child can expire without being attached to the carousel. Only an explicit card run can submit a prepared card post. The existing conditional journal writes guard single-post publication and recovery for both modes.
 
+When fitting a single-line daily or weekly card, the renderer changes one font size per pass. It keeps up to three text layers for that layout so unchanged text does not require another Pango process. The two-line daily title and summary have separate fitting rules.
+
 ## Delivery boundary
 
 - Source preview runs without credentials. Editorial previews require the OpenRouter key and model. Paper and weekly previews can read journal history without Threads credentials. Posting additionally requires the Threads credentials.

@@ -228,9 +228,24 @@ class WeeklyWriterTests(TestCase):
         self.assertEqual(fetch_article.call_count, 8)
         self.assertTrue(any(not event["daily_backed"] for event in model.call_args.args[0]["events"]))
 
+    def test_three_summary_sentences_are_allowed_for_a_weekly_story(self):
+        summary = "研究員公開測試條件。團隊測試三款工具。報告列出限制。"
+        reply = {"items": [{"event_id": "W1", "headline": "團隊推出新方法", "summary": summary, "detail": None}]}
+        with patch("feedroom.weekly_writer._complete_weekly", return_value=reply) as model:
+            draft = write_weekly_draft([([story("Alpha")], True)], start=START, cutoff=CUTOFF)
+        model.assert_called_once()
+        self.assertEqual(draft.cards[0].summary, summary)
+
     def test_rejects_invalid_weekly_selections(self):
         labels = ("Alpha", "Bravo", "Charlie", "Delta")
         cases = (
+            (
+                "repeat headline",
+                [([story("Alpha")], True)],
+                {"items": [{"event_id": "W1", "headline": "團隊推出新方法！",
+                            "summary": "團隊推出新方法。", "detail": None}]},
+                "add a concrete detail",
+            ),
             (
                 "question",
                 [([story("Alpha")], True)],
@@ -249,8 +264,9 @@ class WeeklyWriterTests(TestCase):
         )
         for label, groups, reply, error in cases:
             with self.subTest(case=label), patch("feedroom.weekly_writer._complete_weekly", return_value=reply) as model:
-                if label == "question":
+                if label in {"question", "repeat headline"}:
                     self.assertIsNone(write_weekly_draft(groups, start=START, cutoff=CUTOFF))
+                    self.assertIn(error, model.call_args.args[1])
                 else:
                     with self.assertRaisesRegex(EditorialError, error):
                         write_weekly_draft(groups, start=START, cutoff=CUTOFF)

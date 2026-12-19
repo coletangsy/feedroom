@@ -8,7 +8,7 @@ from datetime import timedelta, timezone
 from typing import Any
 
 from .collector import COVERAGE_SOURCES, parse_date, title_id
-from .evidence import URL_TEXT, group_stories, story_keys
+from .evidence import URL_TEXT, story_keys, unseen_groups
 
 HKT = timezone(timedelta(hours=8), "HKT")
 MAX_POST_CHARS = 500
@@ -93,9 +93,7 @@ def select_draft(
     result: dict[str, Any], used: set[str], *, day: str | None = None, include_cards: bool = False,
 ) -> Draft | None:
     candidates = sorted(result["candidates"], key=lambda item: item["section"] != "latest")
-    for group in group_stories(candidates):
-        if any(used & story_keys(item) for item in group):
-            continue
+    for group in unseen_groups(candidates, used):
         for item in group:
             title = " ".join(item["title"].split())
             if title and item["summary_or_snippet"].strip() and thread_length(title) <= MAX_POST_CHARS:

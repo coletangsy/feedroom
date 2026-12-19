@@ -65,6 +65,15 @@ class WeeklyInputsTests(TestCase):
             by_url["id"]: True, by_id["id"]: True, failed["id"]: False, late["id"]: False, unknown["id"]: False,
         })
 
+    def test_paper_replay_checks_votes_and_recomputes_the_title_key(self):
+        at_limit = article("qualified", "2026-11-17", source=DAILY_PAPERS, section="reading")
+        below = article("below", "2026-11-17", source=DAILY_PAPERS, section="reading")
+        posts = {"2026-11-18": {"status": "published", "title_id": at_limit["title_id"],
+                                "published_at": "2026-11-18T09:30:00+08:00"}}
+        at_limit.update(upvotes=100, title_id="legacy-title-id")
+        below.update(upvotes=99)
+        self.assertEqual(weekly_groups([below, at_limit], posts, *WEEK), [([at_limit], True)])
+
     def test_versioned_arxiv_alias_matches_daily_record_without_fetch_fallback(self):
         current = candidate(
             DAILY_PAPERS, "Updated paper title", "https://arxiv.org/abs/2611.00001",

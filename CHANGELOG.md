@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Reuse unchanged Pango text layers when fitting source previews, saved daily roundups and weekly cards. Preserve the existing PNG layout and paired headline sizes.
+
 ## [v00009] - 2026-12-19
 
 ### Added

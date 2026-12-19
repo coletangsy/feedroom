@@ -1,5 +1,6 @@
 """Group duplicate candidates and read a bounded amount of public article text."""
 
+from collections.abc import Iterator
 from http.client import HTTPException
 import re
 from time import monotonic, sleep
@@ -11,17 +12,13 @@ from urllib.robotparser import RobotFileParser
 from trafilatura import extract
 
 from .collector import (
-    DAIR_AI_PAPERS, FEEDS, USER_AGENT, arxiv_story_key, is_article_url, item_id, title_id, url_story_key,
+    DAIR_AI_PAPERS, FEEDS, USER_AGENT, arxiv_story_key, is_article_url, item_id, story_keys,
 )
 from .http import NoRedirect
 
 ARTICLE_HOSTS = {urlsplit(feed.url).hostname for feed in (*FEEDS, DAIR_AI_PAPERS)} | {"arxiv.org"}
 STOP_WORDS = {"about", "after", "from", "into", "more", "that", "their", "this", "what", "when", "with", "will", "your"}
 URL_TEXT = re.compile(r"(?:https?://|www\.)[^\s<>]+", re.IGNORECASE)
-
-
-def story_keys(item: dict) -> set[str]:
-    return {item["id"], title_id(item["title"]), url_story_key(item["url"])}
 
 
 def group_stories(candidates: list[dict]) -> list[list[dict]]:
@@ -44,6 +41,13 @@ def group_stories(candidates: list[dict]) -> list[list[dict]]:
             groups.append(group)
         group.append((item, words))
     return [[item for item, _ in group] for group in groups]
+
+
+def unseen_groups(candidates: list[dict], used: set[str]) -> Iterator[list[dict]]:
+    """Exclude the entire story if any of its sources has already been used."""
+    for group in group_stories(candidates):
+        if not any(used & story_keys(item) for item in group):
+            yield group
 
 
 class ArticleReader:

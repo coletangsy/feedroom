@@ -87,22 +87,33 @@ def prepare_card_post(journal, threads, media, day: str, posts: dict, revision: 
     _update_post(journal, posts, day, revision, status="ready", container_id=container_id, link_attachment=None)
 
 
-def record_publication(journal, threads, day: str, post_id: str, status: str = "published") -> None:
-    """Save a confirmed root and its optional publication metadata."""
+def _save_confirmed_id(journal, key: str, post_id: str, status: str, *, reply: bool = False) -> dict:
+    """Retry only the journal write. A concurrent confirmation must agree on the ID."""
+    expected = "reply_publishing" if reply else "publishing"
+    field = "reply_post_id" if reply else "post_id"
+    changes: dict[str, str | None] = {"status": status, field: post_id}
+    if not reply:
+        changes["published_at"] = None
 
     for _ in range(12):
         posts, revision = journal.read()
-        saved = posts[day]
-        if saved["status"] == status and saved.get("post_id") == post_id:
-            if status == "published" and saved.get("published_at"):
-                return
-            break
-        if saved["status"] != "publishing":
-            raise ThreadsError(f"Journal for {day} changed while Threads was publishing.")
-        if _update_post(journal, posts, day, revision, status=status, post_id=post_id, published_at=None):
-            break
-    else:
-        raise ThreadsError(f"Could not save the published post ID for {day}.")
+        saved = posts[key]
+        if saved["status"] == status and saved.get(field) == post_id:
+            return saved
+        if saved["status"] != expected:
+            action = "publishing the reply" if reply else "publishing"
+            raise ThreadsError(f"Journal for {key} changed while Threads was {action}.")
+        if _update_post(journal, posts, key, revision, **changes):
+            return {**saved, **changes}
+    label = "reply" if reply else "published post"
+    raise ThreadsError(f"Could not save the {label} ID for {key}.")
+
+
+def record_publication(journal, threads, day: str, post_id: str, status: str = "published") -> None:
+    """Save a confirmed root before looking up optional publication metadata."""
+    saved = _save_confirmed_id(journal, day, post_id, status)
+    if status == "published" and saved.get("published_at"):
+        return
 
     try:
         published_at = threads.publication_time(post_id)
@@ -168,16 +179,7 @@ def _publish_ready(journal, threads, posts: dict, key: str, revision: str, *, re
 
 
 def save_reply(journal, day: str, reply_post_id: str) -> None:
-    for _ in range(12):
-        posts, revision = journal.read()
-        saved = posts[day]
-        if saved["status"] == "published" and saved.get("reply_post_id") == reply_post_id:
-            return
-        if saved["status"] != "reply_publishing":
-            raise ThreadsError(f"Journal for {day} changed while Threads was publishing the reply.")
-        if _update_post(journal, posts, day, revision, status="published", reply_post_id=reply_post_id):
-            return
-    raise ThreadsError(f"Could not save the reply ID for {day}.")
+    _save_confirmed_id(journal, day, reply_post_id, "published", reply=True)
 
 
 def continue_reply(journal, threads, key: str) -> dict | None:

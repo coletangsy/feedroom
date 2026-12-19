@@ -79,6 +79,7 @@ FEEDS = (
 )
 TLDR_AI_FEED = Feed("TLDR AI", "https://tldr.tech/api/rss/ai", 2)
 DAILY_PAPERS = "Hugging Face Daily Papers"
+MIN_HF_UPVOTES = 100
 DAIR_AI_PAPERS = Feed("DAIR.AI Papers", "https://academy.dair.ai/papers", 3)
 GITHUB_RELEASES = (
     ("vLLM", "vllm-project/vllm"),
@@ -146,6 +147,11 @@ def url_story_key(url: str) -> str:
 
 def title_id(title: str) -> str:
     return item_id("", title)
+
+
+def story_keys(item: dict) -> set[str]:
+    """Match replayed titles and versioned paper links even when stored IDs are stale."""
+    return {item["id"], title_id(item["title"]), url_story_key(item["url"])}
 
 
 def parse_date(value: str | None) -> datetime | None:
@@ -235,20 +241,27 @@ def tldr_issue_entries(value: str) -> list[dict[str, str]]:
     return entries
 
 
+@contextmanager
+def _source_errors(errors: list[dict[str, str]], source: str, exceptions=Exception, *, prefix: str = ""):
+    """Keep partial results and count issue or week context against the error limit."""
+    try:
+        yield
+    except exceptions as error:
+        errors.append({"source": source, "error": (prefix + str(error))[:300]})
+
+
 def tldr_entries(cutoff: datetime, errors: list[dict[str, str]], as_of: datetime | None = None) -> list[dict[str, str]]:
     entries: list[dict[str, str]] = []
     for issue in feed_entries(TLDR_AI_FEED):
         if not in_window(issue["published_at"], cutoff, as_of or datetime.now(UTC)):
             continue
         published = parse_date(issue["published_at"])
-        try:
+        articles = []
+        with _source_errors(errors, TLDR_AI_FEED.name, prefix=f"Issue dated {published.date()}: "):
             url = urllib.parse.urlsplit(issue["url"])
             if url.scheme != "https" or url.netloc != "tldr.tech" or not url.path.startswith("/ai/"):
                 raise ValueError("Unexpected TLDR AI issue URL.")
             articles = tldr_issue_entries(fetch(issue["url"], follow_redirects=False).decode("utf-8", errors="replace"))
-        except Exception as error:
-            errors.append({"source": TLDR_AI_FEED.name, "error": f"Issue dated {published.date()}: {error}"[:300]})
-            continue
         entries.extend({**article, "published_at": issue["published_at"]} for article in articles)
     return entries
 
@@ -303,14 +316,14 @@ def paper_candidates(
         year, week, _ = start.isocalendar()
         label = f"{year}-W{week:02d}"
         start += timedelta(days=7)
-        try:
+        with _source_errors(errors, DAILY_PAPERS, (OSError, ValueError, AttributeError, TypeError), prefix=f"{label}: "):
             rows = json.loads(fetch(f"https://huggingface.co/api/daily_papers?week={label}&limit=100", follow_redirects=False))
             for row in rows:
                 paper = row.get("paper") or {}
                 paper_id = paper.get("id") or ""
                 upvotes = int(paper.get("upvotes") or 0)
                 published = paper.get("publishedAt") or ""
-                if not re.fullmatch(r"\d{4}\.\d{4,5}", paper_id) or upvotes < 100:
+                if not re.fullmatch(r"\d{4}\.\d{4,5}", paper_id) or upvotes < MIN_HF_UPVOTES:
                     continue
                 if filter_dates and not in_window(published, cutoff, as_of):
                     continue
@@ -321,8 +334,6 @@ def paper_candidates(
                 item = candidate(DAILY_PAPERS, title, url, published, summary, score, section="reading", upvotes=upvotes)
                 if item and summary and (paper_id not in papers or upvotes > papers[paper_id]["upvotes"]):
                     papers[paper_id] = item
-        except (OSError, ValueError, AttributeError, TypeError) as error:
-            errors.append({"source": DAILY_PAPERS, "error": f"{label}: {error}"[:300]})
     return list(papers.values())
 
 
@@ -374,7 +385,7 @@ def in_calendar_window(value: str, start: datetime | None, as_of: datetime) -> b
 
 
 def matches_daily(item: dict[str, Any], keys: Set[str]) -> bool:
-    return bool(keys) and not keys.isdisjoint((item["id"], title_id(item["title"]), url_story_key(item["url"])))
+    return bool(keys) and not keys.isdisjoint(story_keys(item))
 
 
 def in_weekly_window(
@@ -444,13 +455,6 @@ def collect(
     errors: list[dict[str, str]] = []
     raw_candidates: list[dict[str, Any]] = []
 
-    @contextmanager
-    def source_errors(source: str, exceptions=Exception):
-        try:
-            yield
-        except exceptions as error:
-            errors.append({"source": source, "error": str(error)[:300]})
-
     def add_candidate(entry: dict, source: str, score: int | None, *, section: str = "latest", **extra) -> None:
         if score is None:
             return
@@ -464,27 +468,28 @@ def collect(
                 score = score_item(entry["title"], entry["url"], entry["summary"], feed.weight)
                 add_candidate(entry, feed.name, score)
 
-    for feed in (() if reading_only else FEEDS):
-        with source_errors(feed.name):
-            add_feed_entries(feed, feed_entries(feed))
+    if not reading_only:
+        for feed in FEEDS:
+            with _source_errors(errors, feed.name):
+                add_feed_entries(feed, feed_entries(feed))
 
-    if include_aggregators and not reading_only:
-        with source_errors(TLDR_AI_FEED.name):
-            add_feed_entries(TLDR_AI_FEED, tldr_entries(cutoff, errors, now))
-        with source_errors("Hacker News"):
-            for entry in hn_entries(cutoff, now):
-                score = score_item(entry["title"], entry["url"], entry["summary"], 1,
-                                   hn_points=entry["points"], hn_comments=entry["comments"])
-                if score is not None and in_window(entry["published_at"], cutoff, now):
-                    add_candidate(entry, "Hacker News", score, points=entry["points"], comments=entry["comments"],
-                                  discussion_url=entry["discussion_url"])
+        if include_aggregators:
+            with _source_errors(errors, TLDR_AI_FEED.name):
+                add_feed_entries(TLDR_AI_FEED, tldr_entries(cutoff, errors, now))
+            with _source_errors(errors, "Hacker News"):
+                for entry in hn_entries(cutoff, now):
+                    score = score_item(entry["title"], entry["url"], entry["summary"], 1,
+                                       hn_points=entry["points"], hn_comments=entry["comments"])
+                    if score is not None and in_window(entry["published_at"], cutoff, now):
+                        add_candidate(entry, "Hacker News", score, points=entry["points"], comments=entry["comments"],
+                                      discussion_url=entry["discussion_url"])
 
-    for name, repository in (() if reading_only else GITHUB_RELEASES):
-        with source_errors(name):
-            for entry in github_entries(name, repository):
-                score = score_item(entry["title"], entry["url"], entry["summary"], 4, github_release=True)
-                if score is not None and (week_start is not None or in_window(entry["published_at"], cutoff, now)):
-                    add_candidate(entry, name, score, tags=["github-release"])
+        for name, repository in GITHUB_RELEASES:
+            with _source_errors(errors, name):
+                for entry in github_entries(name, repository):
+                    score = score_item(entry["title"], entry["url"], entry["summary"], 4, github_release=True)
+                    if score is not None and (week_start is not None or in_window(entry["published_at"], cutoff, now)):
+                        add_candidate(entry, name, score, tags=["github-release"])
 
     paper_start = reading_cutoff
     if week_start is not None:
@@ -492,7 +497,7 @@ def collect(
         paper_start = week_start - timedelta(days=7) if daily_keys else week_start
     raw_candidates.extend(paper_candidates(paper_start, now, errors, filter_dates=week_start is None))
     if include_aggregators:
-        with source_errors(DAIR_AI_PAPERS.name, (OSError, ValueError)):
+        with _source_errors(errors, DAIR_AI_PAPERS.name, (OSError, ValueError)):
             for entry in dair_entries(reading_cutoff, now):
                 score = score_reading_item(entry["title"], entry["url"], entry["summary"], DAIR_AI_PAPERS.weight)
                 add_candidate(entry, DAIR_AI_PAPERS.name, score or 4, section="reading")
