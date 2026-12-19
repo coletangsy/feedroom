@@ -69,7 +69,7 @@ def post_row(api, post, username, now):
     own = readers = 0
     if metrics["replies"]:
         try:
-            authors = [r.get("username") for r in pages(api, f"{post_id}/replies", "username")]
+            authors = [r.get("username") for r in pages(api, f"{post_id}/conversation", "username")]
         except ThreadsError:
             authors = []
         if len(authors) == metrics["replies"] and all(authors):
@@ -89,15 +89,20 @@ def collect(api, now):
     if not username:
         raise ThreadsError("Cannot verify reply authors.")
     window = dict(since=str(int((now - timedelta(days=30)).timestamp())), until=str(int(now.timestamp())))
-    data = api.request("me/threads_insights", dict(metric="views,followers_count", **window))["data"]
+    endpoint = "me/threads_insights"
+    followers_data = api.request(endpoint, {"metric": "followers_count"})["data"]
+    followers = count({m["name"]: m for m in followers_data}["followers_count"]["total_value"]["value"])
+    data = api.request(endpoint, dict(metric="views", **window))["data"]
     metrics = {item["name"]: item for item in data}
-    followers = count(metrics["followers_count"]["total_value"]["value"])
     periods = ((timestamp(i["end_time"]).astimezone(UTC), count(i["value"]))
                for i in metrics["views"]["values"])
     days = sorted((end, value) for end, value in periods if end <= now)[-30:]
     if len(days) != 30 or any(b[0] - a[0] != timedelta(days=1) for a, b in zip(days, days[1:])):
         raise ThreadsError("Expected 30 consecutive completed account periods.")
-    posts = pages(api, "me/threads", "id,text,timestamp,media_type,is_reply", **window)
+    if now - days[-1][0] >= timedelta(days=1):
+        raise ThreadsError("The latest completed account period is missing.")
+    # User posts and user replies have separate edges.
+    posts = pages(api, "me/threads", "id,text,timestamp,media_type", **window)
     rows = [post_row(api, post, username, now) for post in posts
             if post["media_type"] != "REPOST_FACADE" and not post.get("is_reply")]
     return followers, days, rows
@@ -131,6 +136,8 @@ def report(now, followers, days, rows):
         f"Likes | {likes}", f"Verified reader replies | {replies}",
         f"Posts with unresolved replies | {unknown}", f"Reposts | {reposts}", f"Quotes | {quotes}",
         f"Reader interaction rate | {rate}", "",
+        "Rate = (likes + verified reader replies + reposts + quotes) / lifetime post views. "
+        "Shares are excluded for comparability with earlier reports.", "",
         "## Account views by period end (UTC)", "",
         f"Previous seven {previous} → latest seven {latest} ({change})", "", "```",
     ]
@@ -150,7 +157,8 @@ def report(now, followers, days, rows):
     lines.extend(["", "## Top five by lifetime views", "", "HKT date | Opening | Views | Likes", "---|---|---:|---:"])
     for row in sorted(rows, key=lambda r: -r["views"])[:5]:
         lead = row["first_line"] if cohort(row) == "Other / no header" else row["lead"]
-        lines.append(f"{row['published_hkt'][:10]} | {lead.replace('|', '｜')} | {row['views']} | {row['likes']}")
+        literal = "".join(f"&#{ord(c)};" if c in "&<>[]\\`*_|!" else c for c in lead)
+        lines.append(f"{row['published_hkt'][:10]} | {literal} | {row['views']} | {row['likes']}")
     return "\n".join(lines) + "\n"
 
 

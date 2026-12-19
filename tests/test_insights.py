@@ -13,18 +13,23 @@ class InsightsTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 19, 15, tzinfo=HKT)
         self.api = Mock(spec=Threads)
-        self.days = [{"value": i, "end_time": (self.now - timedelta(days=31-i)).isoformat()}
+        self.days = [{"value": i, "end_time": (self.now - timedelta(days=30-i, hours=8)).isoformat()}
                      for i in range(31)]
-        self.authors = [{"username": "owner"}, {"username": "reader"}]
+        self.authors = [{"username": "owner"}, {"username": "reader", "replied_to": {"id": "23"}}]
         self.api.request.side_effect = self.respond
 
     def respond(self, path, params):
         if path == "me":
             return {"username": "owner"}
         if path == "me/threads_insights":
-            return {"data": [{"name": "views", "values": self.days},
-                             {"name": "followers_count", "total_value": {"value": 6}}]}
+            if params["metric"] == "followers_count":
+                self.assertEqual(params, {"metric": "followers_count"})
+                return {"data": [{"name": "followers_count", "total_value": {"value": 6}}]}
+            self.assertEqual(params["metric"], "views")
+            self.assertEqual(int(params["until"]) - int(params["since"]), 30 * 86400)
+            return {"data": [{"name": "views", "values": self.days}]}
         if path == "me/threads":
+            self.assertNotIn("is_reply", params["fields"])
             if "after" not in params:
                 return {"data": [{"media_type": "REPOST_FACADE"}, {"media_type": "TEXT_POST", "is_reply": True}],
                         "paging": {"next": "untrusted", "cursors": {"after": "cursor"}}}
@@ -34,7 +39,7 @@ class InsightsTests(unittest.TestCase):
         if path == "22/insights":
             return {"data": [{"name": k, "values": [{"value": v}]}
                              for k, v in zip(METRICS, [100, 1, 2, 2, 0])]}
-        if path == "22/replies":
+        if path == "22/conversation":
             return {"data": self.authors}
         self.fail(path)
 
@@ -73,6 +78,18 @@ class InsightsTests(unittest.TestCase):
         del self.days[15]
         with self.assertRaisesRegex(ThreadsError, "consecutive"):
             collect(self.api, self.now)
+
+    def test_stale_consecutive_periods_stop_collection(self):
+        self.days.pop()
+        with self.assertRaisesRegex(ThreadsError, "latest completed"):
+            collect(self.api, self.now)
+
+    def test_post_text_cannot_embed_remote_images_in_report(self):
+        result = collect(self.api, self.now)
+        result[2][0]["first_line"] = "![x](https://example.org/image) | <img src=x>"
+        summary = report(self.now, *result)
+        self.assertNotIn("![x]", summary)
+        self.assertNotIn("<img", summary)
 
     def test_repeated_cursor_cannot_loop(self):
         self.api.request.side_effect = None

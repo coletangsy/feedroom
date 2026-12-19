@@ -20,7 +20,7 @@ Feedroom is an installable Python package for a daily Hong Kong-dated AI and dat
 
 `python3 -m feedroom.insights` verifies the configured account and uses GET requests only. It reads the last 30 completed daily account view periods, the current follower count and lifetime metrics for root posts published in the rolling 30-day window. The two view totals cover different populations and time boundaries. This local review runs independently of publication, scheduling and the journal.
 
-The reader interaction rate divides likes, verified external replies, reposts and quotes by lifetime root post views. A mismatch between visible reply authors and reported replies leaves attribution blank and the rate unavailable. Missing required metrics or incomplete account periods stop the report.
+The reader interaction rate divides likes, verified external replies, reposts and quotes by lifetime root post views. Shares stay outside the historical formula. The report reads nested replies through the conversation endpoint and requests the follower total separately without date filters. A mismatch between visible reply authors and reported replies leaves attribution blank and the rate unavailable. Missing metrics, incomplete account periods or a latest period at least 24 hours old stop the report.
 
 ## Current deployment
 
