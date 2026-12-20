@@ -136,6 +136,8 @@ feedroom weekly-preview --as-of 2026-11-22T18:00:00+08:00 \
 
 週報使用現有的 Threads 和 R2 媒體設定執行 `feedroom-cards weekly-publish`。Mac 排程及預設截稿均為週日 18:00 HKT。若跨午夜重跑，為指令加上 `--as-of YYYY-MM-DDT18:00:00+08:00`，填原定的週日日期與截稿時間。指令沿用該週日的 `:weekly` 紀錄，會查證尚未確認的發佈和接續尚未完成的圖卡。若根帖文已刊出而原文連結回覆未完成，會先補上回覆，不會再發一次根帖文。空週會跳過。
 
+Saved weekly drafts can resume through Saturday in Hong Kong. From Sunday 00:00 HKT, even an explicit `--as-of` retry marks an unsent draft from the previous week as failed. You can still reconcile an attempted post or finish its source reply.
+
 ### 用 R2 發佈圖卡
 
 `publish --with-cards` publishes the daily story as a single image. Feedroom stores the PNG under `threads/YYYY-MM-DD/` in private R2 using the Hong Kong run date. Meta retrieves it using a [signed URL](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) valid for one hour. Weekly posts and previously saved carousels retain multi-image delivery.
