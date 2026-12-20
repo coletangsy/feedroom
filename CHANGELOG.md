@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Expire unsent weekly drafts on the next Hong Kong Sunday even when `weekly-publish --as-of` runs before the daily job.
+
 ### Changed
 
 - Reuse unchanged Pango text layers when fitting source previews, saved daily roundups and weekly cards. Preserve the existing PNG layout and paired headline sizes.

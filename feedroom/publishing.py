@@ -311,7 +311,7 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
 
         abandoned = {key: {**post, "status": "failed", "reason": "run_day_ended"}
                      for key, post in posts.items()
-                     if key != post_key and draft_expired(key, post["status"], run_day.isoformat())}
+                     if draft_expired(key, post["status"], run_day.isoformat())}
         if abandoned:
             journal.write({**posts, **abandoned}, revision)
             continue
