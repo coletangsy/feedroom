@@ -8,6 +8,7 @@
 
 ### Changed
 
+- Moved owner assignment and merged remote branch cleanup from GitHub Actions to local commands.
 - Reuse unchanged Pango text layers when fitting source previews, saved daily roundups and weekly cards. Preserve the existing PNG layout and paired headline sizes.
 
 ## [v00009] - 2026-12-19
