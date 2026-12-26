@@ -8,6 +8,7 @@
 
 ### Changed
 
+- Added an opt-in check for remote task branches delivered through a merged release PR. Cleanup still defaults to a preview.
 - Moved owner assignment and merged remote branch cleanup from GitHub Actions to local commands.
 - Reuse unchanged Pango text layers when fitting source previews, saved daily roundups and weekly cards. Preserve the existing PNG layout and paired headline sizes.
 

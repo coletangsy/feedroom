@@ -67,3 +67,7 @@ Follow the user's authorization for each action. These instructions do not autho
 ## Local maintenance checks
 
 Use authenticated GitHub CLI, Git and Python 3.9+ from the repository root. Web-created items need a separate assignment check. Keep automatic head branch deletion off. The local command skips forks, protected or changed tips and open PR dependencies. Its SHA lease protects newer commits. Run `python3 -B .github/scripts/test_cleanup.py` after changes to cleanup.
+
+For a task merged through a numbered release, fetch the latest history and preview with `python3 .github/scripts/cleanup-merged-branch.py TASK_PR --via-release-pr RELEASE_PR`. Supply the task PR first and the merged release PR second. Without this option, the command still requires a direct merge to the default branch.
+
+The release check verifies both same-repository merges and commit ancestry from the task tip through `release/vXXXXX` to the current default branch. It works even after the release branch is gone. It retains branches with missing evidence, ambiguous PR names or recorded task branch deletion or restoration. A ref recreated at the same SHA without a recorded event can be indistinguishable. Keep the branch if ownership is uncertain. Review the task ref, SHA and release route before any separately authorized `--apply`. Only the task ref is targeted in this mode.
