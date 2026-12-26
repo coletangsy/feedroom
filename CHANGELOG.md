@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [v00010] - 2026-12-26
+
+### Fixed
+
+- Expire unsent weekly drafts on the next Hong Kong Sunday even when `weekly-publish --as-of` runs before the daily job.
+
+### Changed
+
+- Separated candidate ranking from collection and isolated recovery of interrupted posts. Shared checks now cover editorial selection and journal confirmations.
+- Added an opt-in check for remote task branches delivered through a merged release PR. Cleanup still defaults to a preview.
+- Moved owner assignment and merged remote branch cleanup from GitHub Actions to local commands.
+- Reuse unchanged Pango text layers when fitting source previews, saved daily roundups and weekly cards. Preserve the existing PNG layout and paired headline sizes.
+
 ## [v00009] - 2026-12-19
 
 ### Added

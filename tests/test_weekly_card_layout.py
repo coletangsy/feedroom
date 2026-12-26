@@ -88,6 +88,16 @@ class NativeCardLayoutTests(TestCase):
             self.assertIn("Kimi‑K3", summary)
             self.assertIn("MET\u2060／\u2060NOT_MET", summary)
 
+    def test_fitting_a_long_card_renders_only_the_layers_that_change(self):
+        card = Card("短標題", "團隊報告咗實驗結果。" * 16, "研究團隊", None, "https://example.com/one")
+        with (TemporaryDirectory() as tmp, patch("feedroom.card_render.run", wraps=subprocess.run) as render):
+            render_cards((card,), Path(tmp) / "weekly", weekly=True)
+        commands = [req.args[0] for req in render.call_args_list]
+        summaries = [cmd for cmd in commands if f"--text={card.summary}" in cmd]
+        self.assertGreater(len(summaries), 1)
+        self.assertEqual(len(summaries), len(set(map(tuple, summaries))))
+        self.assertEqual(sum("--text=來源 研究團隊" in cmd for cmd in commands), 1)
+
     def test_failed_card_leaves_no_partial_batch(self):
         cards = (
             Card("研究團隊發布新版工具", None, "來源", None, "https://example.com/one"),
@@ -99,7 +109,22 @@ class NativeCardLayoutTests(TestCase):
                 render_cards(cards, root / "daily")
             self.assertEqual(list(root.iterdir()), [])
 
+    def _render_weekly(self, cards):
+        observed: list[int | None] = []
+        original = _NativeRenderer.render
+
+        def capture(renderer, item, destination, *, weekly, headline_size=None):
+            observed.append(headline_size)
+            return original(renderer, item, destination, weekly=weekly, headline_size=headline_size)
+
+        temporary = self.enterContext(TemporaryDirectory())
+        with patch.object(_NativeRenderer, "render", capture):
+            paths = render_cards(cards, Path(temporary) / "weekly", weekly=True)
+        return paths, observed
+
     def test_weekly_cards_with_the_same_story_share_headline_size(self):
+        from PIL import Image, ImageChops
+
         headline = "研究團隊發布新版工具評估跨語言模型喺長文本推理同實務情境嘅實測表現、限制及後續方向"
         cards = (
             Card(
@@ -117,34 +142,20 @@ class NativeCardLayoutTests(TestCase):
                 "https://example.com/story",
             ),
         )
-        observed: list[int | None] = []
-        original = _NativeRenderer.render
-
-        def capture(renderer, item, destination, *, weekly, headline_size=None):
-            observed.append(headline_size)
-            return original(renderer, item, destination, weekly=weekly, headline_size=headline_size)
-
-        with TemporaryDirectory() as temporary, patch.object(_NativeRenderer, "render", capture):
-            render_cards(cards, Path(temporary) / "weekly", weekly=True)
-
+        paths, observed = self._render_weekly(cards)
         self.assertEqual(len(observed), 2)
         self.assertIsNotNone(observed[0])
         self.assertEqual(observed[0], observed[1])
         self.assertLess(observed[0], 97)
+        with Image.open(paths[0]) as first, Image.open(paths[1]) as second:
+            band = (79, 364, 1001, 460)
+            self.assertGreater(len(first.crop(band).getcolors(100000)), 1)
+            self.assertIsNone(ImageChops.difference(first.crop(band), second.crop(band)).getbbox())
 
     def test_different_stories_do_not_share_headline_size(self):
         cards = (
             Card("第一個標題", "第一個摘要。", "來源", "2026-11-20", "https://example.com/one"),
             Card("第二個標題", "第二個摘要。", "來源", "2026-11-20", "https://example.com/two"),
         )
-        observed: list[int | None] = []
-        original = _NativeRenderer.render
-
-        def capture(renderer, item, destination, *, weekly, headline_size=None):
-            observed.append(headline_size)
-            return original(renderer, item, destination, weekly=weekly, headline_size=headline_size)
-
-        with TemporaryDirectory() as temporary, patch.object(_NativeRenderer, "render", capture):
-            render_cards(cards, Path(temporary) / "weekly", weekly=True)
-
+        _, observed = self._render_weekly(cards)
         self.assertEqual(observed, [None, None])

@@ -8,8 +8,8 @@ from .briefing import CardDraft, HKT, MAX_CARD_SUMMARY, MAX_POST_CHARS, assemble
 from .evidence import ArticleReader, source_evidence, story_keys
 from .writer import (
     UNSAFE_TEXT, EditorialError, complete_json, has_complete_sentences,
-    headline_items_schema, is_traditional_chinese, read_prompt, retry_validation, validate_headline,
-    validate_items,
+    headline_items_schema, is_traditional_chinese, read_prompt, repeats_headline, retry_validation,
+    validate_headline, validate_items,
 )
 
 
@@ -43,7 +43,7 @@ def _summary(value: object, headline: str, *, label: str, required: bool = False
         raise EditorialError(f"Use a single line of plain text for {label}, with no question, link or markup.")
     if not has_complete_sentences(value, 3):
         raise EditorialError(f"Use one to three complete {label} sentences, with a full stop at the end.")
-    if value.rstrip("。！？.!?") == headline.rstrip("。！？.!?"):
+    if repeats_headline(value, headline):
         raise EditorialError(f"Use the {label} to add a concrete detail, or return null.")
     return value
 

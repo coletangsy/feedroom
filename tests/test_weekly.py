@@ -1,4 +1,6 @@
-from datetime import datetime
+from dataclasses import asdict
+from datetime import datetime, timedelta
+from itertools import product
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -64,6 +66,15 @@ class WeeklyInputsTests(TestCase):
         self.assertEqual({group[0]["id"]: daily for group, daily in groups}, {
             by_url["id"]: True, by_id["id"]: True, failed["id"]: False, late["id"]: False, unknown["id"]: False,
         })
+
+    def test_paper_replay_checks_votes_and_recomputes_the_title_key(self):
+        at_limit = article("qualified", "2026-11-17", source=DAILY_PAPERS, section="reading")
+        below = article("below", "2026-11-17", source=DAILY_PAPERS, section="reading")
+        posts = {"2026-11-18": {"status": "published", "title_id": at_limit["title_id"],
+                                "published_at": "2026-11-18T09:30:00+08:00"}}
+        at_limit.update(upvotes=100, title_id="legacy-title-id")
+        below.update(upvotes=99)
+        self.assertEqual(weekly_groups([below, at_limit], posts, *WEEK), [([at_limit], True)])
 
     def test_versioned_arxiv_alias_matches_daily_record_without_fetch_fallback(self):
         current = candidate(
@@ -409,6 +420,59 @@ class WeeklyPublishTests(TestCase):
         self.threads.create_image.assert_called_once()
         self.assertEqual(self.threads.publish.call_args_list, [call("41"), call("61")])
         self.threads.create_reply.assert_called_once_with(item["url"], reply_to_id="51")
+
+    @patch("feedroom.publishing.render_cards", return_value=(Path("01.png"),))
+    def test_weekly_retry_expires_on_the_next_hong_kong_sunday(self, render):
+        item = article("release", "2026-11-20")
+        card = build_card("開源模型有更新", item, None)
+        key = f"{self.SUNDAY}:weekly"
+        self.media.upload.return_value = ("https://media.example/one",)
+        self.threads.create_image.return_value = "41"
+        self.threads.create_reply.return_value = "61"
+        self.threads.status.return_value = "FINISHED"
+        self.threads.publication_time.return_value = None
+        for status, days, daily_first in product(("claimed", "ready"), (6, 7, 8), (False, True)):
+            with self.subTest(status=status, days=days, daily_first=daily_first):
+                render.reset_mock()
+                self.media.reset_mock()
+                self.threads.reset_mock()
+                self.threads.publish.side_effect = ["51", "52"]
+                post = {"status": status, "text": "Weekly", "cards": [asdict(card)], "source_urls": [item["url"]]}
+                if status == "ready":
+                    post["container_id"] = "41"
+                self.assertTrue(self.journal.write({key: post}, self.journal.read()[1]))
+                now = self.TIME.replace(hour=0, minute=0, second=0) + timedelta(days=days)
+                self.clock.now.return_value = now
+                if daily_first:
+                    result = deliver(self.journal, self.threads, self.collect, now, write=select_draft)
+                    self.assertEqual(result["status"], "no_story")
+                if days == 6:
+                    self.run_weekly("--as-of", self.CUTOFF)
+                    self.assertEqual(self.media.upload.call_count, int(status == "claimed"))
+                    self.assertEqual(self.threads.publish.call_args_list, [call("41"), call("61")])
+                else:
+                    self.assertEqual(main(["weekly-publish", "--as-of", self.CUTOFF]), 1)
+                    render.assert_not_called()
+                    self.media.upload.assert_not_called()
+                    self.threads.publish.assert_not_called()
+                    saved = self.journal.read()[0][key]
+                    self.assertEqual((saved["status"], saved["reason"]), ("failed", "run_day_ended"))
+
+    def test_expired_week_still_reconciles_the_root_and_sends_only_the_reply(self):
+        key = f"{self.SUNDAY}:weekly"
+        post = {"status": "publishing", "text": "Weekly", "prepared_at": str(int(self.TIME.timestamp())),
+                "container_id": "41", "source_urls": ["https://example.com/story"]}
+        self.assertTrue(self.journal.write({key: post}, None))
+        self.clock.now.return_value = self.TIME + timedelta(days=8)
+        self.threads.status.side_effect = ["PUBLISHED", "FINISHED"]
+        self.threads.find_post.return_value = "51"
+        self.threads.publication_time.return_value = None
+        self.threads.create_reply.return_value = "61"
+        self.threads.publish.return_value = "62"
+        self.run_weekly("--as-of", self.CUTOFF)
+        self.threads.find_post.assert_called_once()
+        self.threads.create_reply.assert_called_once_with(post["source_urls"][0], reply_to_id="51")
+        self.threads.publish.assert_called_once_with("61")
 
     def test_explicit_sunday_cutoff_is_required_after_midnight(self):
         self.clock.now.return_value = self.MONDAY

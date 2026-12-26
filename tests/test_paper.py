@@ -121,6 +121,19 @@ class DailyPaperTests(TestCase):
         for source in (feeds, releases, tldr, hn):
             source.assert_not_called()
 
+    def test_provided_papers_require_integer_votes_only_for_hugging_face(self):
+        rows = [{**paper(index), "upvotes": votes} for index, votes in enumerate(("100", 99, 100), 1)]
+        curated = paper(4, source=DAIR_AI_PAPERS.name)
+        del curated["upvotes"]
+        refresh = Mock()
+        for used, expected in ((set(), rows[-1]), ({rows[-1]["id"]}, curated)):
+            with self.subTest(used=used):
+                self.page.reset_mock()
+                result = select_paper(collection(*rows, curated), refresh, used, day=DAY, provided=True)
+                self.assertEqual(result["draft"].source_url, expected["url"])
+                self.page.assert_called_once_with(expected["url"])
+        refresh.assert_not_called()
+
     def test_refresh_retries_an_abstract_once_after_the_morning_snapshot(self):
         original, duplicate = paper(), paper(version="v2")
         cached = collection(original, duplicate)

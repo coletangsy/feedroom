@@ -87,22 +87,33 @@ def prepare_card_post(journal, threads, media, day: str, posts: dict, revision: 
     _update_post(journal, posts, day, revision, status="ready", container_id=container_id, link_attachment=None)
 
 
-def record_publication(journal, threads, day: str, post_id: str, status: str = "published") -> None:
-    """Save a confirmed root and its optional publication metadata."""
+def _save_confirmed_id(journal, key: str, post_id: str, status: str, *, reply: bool = False) -> dict:
+    """Retry only the journal write. A concurrent confirmation must agree on the ID."""
+    expected = "reply_publishing" if reply else "publishing"
+    field = "reply_post_id" if reply else "post_id"
+    changes: dict[str, str | None] = {"status": status, field: post_id}
+    if not reply:
+        changes["published_at"] = None
 
     for _ in range(12):
         posts, revision = journal.read()
-        saved = posts[day]
-        if saved["status"] == status and saved.get("post_id") == post_id:
-            if status == "published" and saved.get("published_at"):
-                return
-            break
-        if saved["status"] != "publishing":
-            raise ThreadsError(f"Journal for {day} changed while Threads was publishing.")
-        if _update_post(journal, posts, day, revision, status=status, post_id=post_id, published_at=None):
-            break
-    else:
-        raise ThreadsError(f"Could not save the published post ID for {day}.")
+        saved = posts[key]
+        if saved["status"] == status and saved.get(field) == post_id:
+            return saved
+        if saved["status"] != expected:
+            action = "publishing the reply" if reply else "publishing"
+            raise ThreadsError(f"Journal for {key} changed while Threads was {action}.")
+        if _update_post(journal, posts, key, revision, **changes):
+            return {**saved, **changes}
+    label = "reply" if reply else "published post"
+    raise ThreadsError(f"Could not save the {label} ID for {key}.")
+
+
+def record_publication(journal, threads, day: str, post_id: str, status: str = "published") -> None:
+    """Save a confirmed root before looking up optional publication metadata."""
+    saved = _save_confirmed_id(journal, day, post_id, status)
+    if status == "published" and saved.get("published_at"):
+        return
 
     try:
         published_at = threads.publication_time(post_id)
@@ -168,16 +179,7 @@ def _publish_ready(journal, threads, posts: dict, key: str, revision: str, *, re
 
 
 def save_reply(journal, day: str, reply_post_id: str) -> None:
-    for _ in range(12):
-        posts, revision = journal.read()
-        saved = posts[day]
-        if saved["status"] == "published" and saved.get("reply_post_id") == reply_post_id:
-            return
-        if saved["status"] != "reply_publishing":
-            raise ThreadsError(f"Journal for {day} changed while Threads was publishing the reply.")
-        if _update_post(journal, posts, day, revision, status="published", reply_post_id=reply_post_id):
-            return
-    raise ThreadsError(f"Could not save the reply ID for {day}.")
+    _save_confirmed_id(journal, day, reply_post_id, "published", reply=True)
 
 
 def continue_reply(journal, threads, key: str) -> dict | None:
@@ -240,6 +242,41 @@ def used_story_keys(posts: dict, day: str) -> set[str]:
     return keys
 
 
+def _recover_root(
+    journal, threads, posts: dict, revision: str | None, pending: str, post_key: str,
+) -> dict | None:
+    """Resolve an interrupted root without resending. None means reread the journal."""
+    post = posts[pending]
+    status = threads.status(post["container_id"])
+    pending_day, _, pending_slot = pending.partition(":")
+    requested_slot = post_key.partition(":")[2]
+    if status in {"ERROR", "EXPIRED"}:
+        saved = _update_post(journal, posts, pending, revision, status="failed", reason=status)
+        if saved and pending_slot == requested_slot:
+            raise ThreadsError(f"Threads container for {pending} ended in {status}.")
+        return None
+    if status != "PUBLISHED":
+        raise ThreadsError(
+            f"Publication for {pending} is unresolved. The existing container must be checked before sending again."
+        )
+
+    # Older containers used the lead source URL as their link attachment.
+    attachment = post.get("link_attachment", post.get("source_url"))
+    media_match = {}
+    if cards := post.get("cards"):
+        media_match["media_type"] = "IMAGE" if len(cards) == 1 else "CAROUSEL_ALBUM"
+    post_id = threads.find_post(post["text"], post["prepared_at"], link_attachment=attachment, **media_match)
+    if pending_slot in REPLY_SLOTS:
+        save_root_awaiting_reply(journal, threads, pending, post_id)
+        return None
+
+    record_publication(journal, threads, pending, post_id)
+    # A confirmed earlier daily can be cleared before preparing today's post.
+    if pending == post_key or (not requested_slot and ":" not in pending and pending >= post_key):
+        return {"status": "reconciled", "day": pending_day, "post_id": post_id}
+    return None
+
+
 def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot: str = "daily",
             scheduled_day: date | None = None) -> dict:
     if slot not in {"daily", "paper", "weekly"}:
@@ -256,30 +293,9 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
         ordered = sorted(posts)
         pending = next((key for key in ordered if posts[key]["status"] == "publishing"), None)
         if pending is not None:
-            post = posts[pending]
-            status = threads.status(post["container_id"])
-            if status == "PUBLISHED":
-                # Older containers used the lead source URL as their link attachment.
-                attachment = post.get("link_attachment", post.get("source_url"))
-                media_match = {}
-                if cards := post.get("cards"):
-                    media_match["media_type"] = "IMAGE" if len(cards) == 1 else "CAROUSEL_ALBUM"
-                post_id = threads.find_post(post["text"], post["prepared_at"], link_attachment=attachment, **media_match)
-                if pending.partition(":")[2] in REPLY_SLOTS:
-                    save_root_awaiting_reply(journal, threads, pending, post_id)
-                    continue
-                record_publication(journal, threads, pending, post_id)
-                # A confirmed earlier daily can be cleared before preparing today's post.
-                if pending == post_key or (
-                    slot == "daily" and ":" not in pending and pending >= day
-                ):
-                    return {"status": "reconciled", "day": pending.partition(":")[0], "post_id": post_id}
-            elif status in {"ERROR", "EXPIRED"}:
-                saved = _update_post(journal, posts, pending, revision, status="failed", reason=status)
-                if saved and pending.partition(":")[2] == post_key.partition(":")[2]:
-                    raise ThreadsError(f"Threads container for {pending} ended in {status}.")
-            else:
-                raise ThreadsError(f"Publication for {pending} is unresolved. The existing container must be checked before sending again.")
+            outcome = _recover_root(journal, threads, posts, revision, pending, post_key)
+            if outcome is not None:
+                return outcome
             continue
 
         if slot in REPLY_SLOTS:
@@ -295,7 +311,7 @@ def deliver(journal, threads, collect, now: datetime, *, write, media=None, slot
 
         abandoned = {key: {**post, "status": "failed", "reason": "run_day_ended"}
                      for key, post in posts.items()
-                     if key != post_key and draft_expired(key, post["status"], run_day.isoformat())}
+                     if draft_expired(key, post["status"], run_day.isoformat())}
         if abandoned:
             journal.write({**posts, **abandoned}, revision)
             continue

@@ -424,6 +424,24 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(posts[DAY]["status"], "published")
         self.assertEqual(collect.call_count, 2)
 
+    def test_failed_root_stops_only_the_matching_slot(self):
+        for key in (DAY, f"{DAY}:paper", f"{DAY}:weekly"):
+            with self.subTest(key=key):
+                self.journal = LocalJournal(self.path, key)
+                self._save_posts({key: {"status": "publishing", "container_id": "old"}})
+                self.threads.status.return_value = "EXPIRED"
+                collect = Mock(return_value=result())
+                if key == DAY:
+                    with self.assertRaisesRegex(ThreadsError, f"Threads container for {DAY} ended in EXPIRED"):
+                        self._deliver(collect)
+                    collect.assert_not_called()
+                else:
+                    self.assertEqual(self._deliver(collect)["status"], "no_story")
+                    collect.assert_called_once_with(set())
+                saved = self.journal.read()[0][key]
+                self.assertEqual((saved["status"], saved["reason"]), ("failed", "EXPIRED"))
+                self.threads.publish.assert_not_called()
+
     def test_prior_day_reconciliation_continues_with_current_daily_post(self):
         previous_day = "2026-11-19"
         previous_post = {
@@ -566,6 +584,77 @@ class PublishingTests(unittest.TestCase):
         text = f"{DAY} | 今日讀一篇\n\n{item['title']}\n研究探討推論延遲。"
         return Draft(item["id"], item["title_id"], text, (), made_with_ai=True,
                      source_url=item["url"], source_urls=(item["url"],))
+
+    def test_reply_creation_that_loses_the_journal_write_never_sends_its_container(self):
+        key = f"{DAY}:paper"
+        self._save_posts({key: self._paper_post("reply_pending", post_id="33")})
+        other = LocalJournal(self.path, "11")
+
+        def create_reply(text, *, reply_to_id):
+            posts, revision = other.read()
+            posts[key].update(status="reply_ready", reply_container_id="24")
+            self.assertTrue(other.write(posts, revision))
+            return "23"
+
+        self.threads.create_reply.side_effect = create_reply
+        self.threads.publish.return_value = "34"
+        self.assertEqual(self._deliver(slot="paper")["post_id"], "33")
+        self.threads.publish.assert_called_once_with("24")
+        self.threads.create.assert_not_called()
+        self.assertEqual(other.read()[0][key]["reply_post_id"], "34")
+
+    def test_confirmation_retries_the_write_without_republishing(self):
+        other = LocalJournal(self.path, "11")
+        write = self.journal.write
+        concurrent = {f"{DAY}:paper": self._paper_post("reply_pending", post_id="90")}
+
+        def race(posts, revision):
+            if posts[DAY]["status"] == "published" and len(posts) == 1:
+                current, current_revision = other.read()
+                self.assertTrue(other.write({**current, **concurrent}, current_revision))
+            return write(posts, revision)
+
+        with patch.object(self.journal, "write", side_effect=race):
+            self.assertEqual(self._deliver()["status"], "published")
+        saved = other.read()[0]
+        self.assertEqual(saved[DAY]["post_id"], "33")
+        self.assertEqual(saved[f"{DAY}:paper"], concurrent[f"{DAY}:paper"])
+        self.threads.publish.assert_called_once_with("22")
+
+    def test_late_confirmation_cannot_overwrite_another_post_or_reply(self):
+        timestamp = "2026-11-19T17:09:00+00:00"
+        for slot, key, field in (("daily", DAY, "post_id"), ("paper", f"{DAY}:paper", "reply_post_id")):
+            for confirmed in ("33", "44"):
+                with self.subTest(slot=slot, confirmed=confirmed):
+                    account = f"{slot}-{confirmed}"
+                    self.journal = LocalJournal(self.path, account)
+                    other = LocalJournal(self.path, account)
+                    if slot == "paper":
+                        post = self._paper_post("reply_ready", post_id="32", reply_container_id="22")
+                    else:
+                        post = {"status": "ready", "container_id": "22"}
+                    self._save_posts({key: post})
+
+                    def confirm_elsewhere(container):
+                        posts, revision = other.read()
+                        posts[key].update(status="published", published_at=timestamp, **{field: confirmed})
+                        self.assertTrue(other.write(posts, revision))
+                        return "33"
+
+                    self.threads.reset_mock()
+                    self.threads.publish.side_effect = confirm_elsewhere
+                    if confirmed == "33":
+                        self.assertEqual(self._deliver(slot=slot)["status"], "published")
+                    else:
+                        with self.assertRaisesRegex(ThreadsError, "changed while Threads was publishing"):
+                            self._deliver(slot=slot)
+                    saved, revision = other.read()
+                    self.assertEqual(revision, "3")
+                    self.assertEqual((saved[key][field], saved[key]["published_at"]), (confirmed, timestamp))
+                    if slot == "paper":
+                        self.assertEqual(saved[key]["post_id"], "32")
+                    self.threads.publish.assert_called_once_with("22")
+                    self.threads.publication_time.assert_not_called()
 
     def test_paper_reply_resumes_after_the_root_is_published(self):
         item = story("Efficient inference", "https://arxiv.org/abs/2611.00001")
