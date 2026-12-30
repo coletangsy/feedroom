@@ -1,3 +1,6 @@
+import io
+import json
+import os
 import socket
 import unittest
 from unittest.mock import Mock, patch
@@ -173,3 +176,60 @@ class FetchOpenerTests(unittest.TestCase):
         self.assertEqual(attempted, ["2001:4860:4860::8888", "1.1.1.1"])
         self.assertEqual(connection._tunnel_host, "blog.google")
         self.assertEqual(wrap.call_args.kwargs["server_hostname"], "blog.google")
+
+
+class FakeIpDnsTests(unittest.TestCase):
+    def resolve(self, answers):
+        def open_dns(request, timeout):
+            kind = 28 if "type=AAAA" in request.full_url else 1
+            data = {"Status": 0, "Answer": [
+                {"type": kind, "data": ip} for ip in answers if (":" in ip) == (kind == 28)
+            ]}
+            return io.BytesIO(json.dumps(data).encode())
+        return open_dns
+
+    def test_fake_ip_dns_is_refused_by_default(self):
+        with (
+            patch.dict("os.environ", {}, clear=False),
+            patch("feedroom.http.socket.getaddrinfo", return_value=_address("198.18.128.3")),
+            patch("feedroom.http.build_opener") as opener,
+        ):
+            os.environ.pop("FEEDROOM_FAKE_IP_DNS", None)
+            assert_refused(self, lambda: public_connect_addresses("blog.google"))
+        opener.assert_not_called()
+
+    def test_opt_in_checks_real_public_addresses(self):
+        with (
+            patch.dict("os.environ", {"FEEDROOM_FAKE_IP_DNS": "1"}),
+            patch("feedroom.http.socket.getaddrinfo", return_value=_address("198.18.128.3")) as resolve,
+            patch("feedroom.http.build_opener") as build,
+        ):
+            build.return_value.open.side_effect = self.resolve(["1.1.1.1", "2001:4860:4860::8888"])
+            self.assertEqual(public_connect_addresses("blog.google"), ("1.1.1.1", "2001:4860:4860::8888"))
+            build.return_value.open.side_effect = self.resolve(["1.1.1.1", "::1"])
+            assert_refused(self, lambda: public_connect_addresses("blog.google"))
+            build.return_value.open.side_effect = self.resolve([])
+            assert_refused(self, lambda: public_connect_addresses("blog.google"))
+            build.return_value.open.side_effect = OSError("DNS unavailable")
+            assert_refused(self, lambda: public_connect_addresses("blog.google"))
+
+            build.reset_mock()
+            for ip in ("198.18.128.3", "127.0.0.1", "10.0.0.1", "169.254.169.254"):
+                assert_refused(self, lambda: public_connect_addresses(ip))
+            for infos in (_address("10.0.0.1"), _address("198.18.128.3") + _address("10.0.0.1")):
+                resolve.return_value = infos
+                assert_refused(self, lambda: public_connect_addresses("blog.google"))
+            build.assert_not_called()
+
+    def test_opt_in_redirect_still_refuses_private_destination(self):
+        with (
+            patch.dict("os.environ", {"FEEDROOM_FAKE_IP_DNS": "1"}),
+            patch("feedroom.http.socket.getaddrinfo", return_value=_address("198.18.128.3")),
+            patch("feedroom.http.build_opener") as build,
+        ):
+            handler = SameHostRedirect()
+            args = (Request("https://blog.google/feed"), None, 301, "Moved", {})
+            build.return_value.open.side_effect = self.resolve(["1.1.1.1"])
+            self.assertIsNotNone(handler.redirect_request(*args, "/new-feed"))
+            build.return_value.open.side_effect = self.resolve(["127.0.0.1"])
+            assert_refused(self, lambda: handler.redirect_request(*args, "/new-feed"))

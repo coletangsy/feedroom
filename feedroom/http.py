@@ -2,11 +2,13 @@
 
 import errno
 import ipaddress
+import json
+import os
 import socket
 import sys
 from http import client
-from urllib.parse import urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, HTTPSHandler
+from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 _REFUSED = "Source URL must stay on public HTTPS."
 
@@ -33,6 +35,31 @@ def require_https_url(url: str) -> None:
     _https_parts(url)
 
 
+def _dns_over_https(host: str):
+    """Look up the real addresses behind a fake-IP DNS response."""
+
+    addresses = []
+    try:
+        name = host.encode("idna").decode("ascii").rstrip(".").lower()
+        if "." not in name or name.endswith((".localhost", ".local", ".internal")):
+            raise OSError(_REFUSED)
+        opener = build_opener(NoRedirect())
+        for kind, record in (("A", 1), ("AAAA", 28)):
+            query = urlencode({"name": name, "type": kind})
+            request = Request("https://cloudflare-dns.com/dns-query?" + query,
+                              headers={"Accept": "application/dns-json"})
+            with opener.open(request, timeout=10) as response:
+                data = json.load(response)
+            if data["Status"] != 0 or data.get("TC"):
+                raise OSError(_REFUSED)
+            for answer in data.get("Answer", []):
+                if answer["type"] == record:
+                    addresses.append(ipaddress.ip_address(answer["data"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, client.HTTPException):
+        raise OSError(_REFUSED) from None
+    return addresses
+
+
 def public_connect_addresses(host: str) -> tuple[str, ...]:
     """Return every global address for a source host, in resolver order.
 
@@ -50,6 +77,14 @@ def public_connect_addresses(host: str) -> tuple[str, ...]:
             addresses = [ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos]
         except (OSError, ValueError):
             raise OSError(_REFUSED) from None
+    fake_network = ipaddress.ip_network("198.18.0.0/15")
+    if (os.environ.get("FEEDROOM_FAKE_IP_DNS") == "1" and addresses
+            and all(address.version == 4 and address in fake_network for address in addresses)):
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            # IP literals remain refused; only hostnames may be checked through public DNS.
+            addresses = _dns_over_https(host)
     if not addresses or any(not address.is_global for address in addresses):
         raise OSError(_REFUSED)
     return tuple(str(address) for address in addresses)

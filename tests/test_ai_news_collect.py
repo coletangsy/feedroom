@@ -351,5 +351,37 @@ class DairPapersTests(unittest.TestCase):
                 self.assertEqual(result["collection_errors"], [{"source": "DAIR.AI Papers", "error": str(error)}])
 
 
+class PaperWeekTests(unittest.TestCase):
+    def test_week_53_uses_hugging_face_next_year_first_week(self):
+        cutoff = datetime(2026, 12, 21, tzinfo=UTC)
+        now = datetime(2026, 12, 30, tzinfo=UTC)
+        with patch("feedroom.collector.fetch", return_value=b"[]") as fetch:
+            errors = []
+            paper_candidates(cutoff, now, errors)
+        self.assertEqual(
+            [call.args[0] for call in fetch.call_args_list],
+            [
+                "https://huggingface.co/api/daily_papers?week=2026-W52&limit=100",
+                "https://huggingface.co/api/daily_papers?week=2027-W01&limit=100",
+            ],
+        )
+        self.assertEqual(errors, [])
+
+    def test_week_53_and_next_year_first_week_are_fetched_once(self):
+        cutoff = datetime(2026, 12, 28, tzinfo=UTC)
+        now = datetime(2027, 1, 12, tzinfo=UTC)
+        with patch("feedroom.collector.fetch", return_value=b"[]") as fetch:
+            errors = []
+            paper_candidates(cutoff, now, errors)
+        self.assertEqual(
+            [call.args[0] for call in fetch.call_args_list],
+            [
+                "https://huggingface.co/api/daily_papers?week=2027-W01&limit=100",
+                "https://huggingface.co/api/daily_papers?week=2027-W02&limit=100",
+            ],
+        )
+        self.assertEqual(errors, [])
+
+
 if __name__ == "__main__":
     unittest.main()

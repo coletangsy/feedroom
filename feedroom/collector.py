@@ -312,10 +312,17 @@ def paper_candidates(
 ) -> list[dict[str, Any]]:
     start = cutoff.date() - timedelta(days=cutoff.weekday())
     papers = {}
+    fetched_weeks = set()
     while start <= as_of.date():
         year, week, _ = start.isocalendar()
         label = f"{year}-W{week:02d}"
+        if week == 53:
+            # Hugging Face has no week 53; it lists those papers in the next year's first week.
+            label = f"{year + 1}-W01"
         start += timedelta(days=7)
+        if label in fetched_weeks:
+            continue
+        fetched_weeks.add(label)
         with _source_errors(errors, DAILY_PAPERS, (OSError, ValueError, AttributeError, TypeError), prefix=f"{label}: "):
             rows = json.loads(fetch(f"https://huggingface.co/api/daily_papers?week={label}&limit=100", follow_redirects=False))
             for row in rows:

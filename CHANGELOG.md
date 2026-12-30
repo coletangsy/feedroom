@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Stop drawing the untitledagent logo on daily, weekly and saved roundup cards. Keep the wordmark and existing card spacing.
+
+### Fixed
+
+- Request Hugging Face Daily Papers for ISO week 53 from the next year's first week. Hugging Face has no week 53 and otherwise returns HTTP 400.
+- Add opt-in `FEEDROOM_FAKE_IP_DNS=1` so a transparent DNS resolver that returns `198.18.0.0/15` addresses can still be checked against public A and AAAA records. Default source fetches stay unchanged.
+
 ## [v00010] - 2026-12-26
 
 ### Fixed

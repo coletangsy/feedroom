@@ -27,7 +27,6 @@ _STORY_BOTTOM = CARD_HEIGHT - _CARD_PADDING - 50
 _STORY_GAP = 43
 _HIGHLIGHT_SUMMARY_GAP = 66
 _DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
-ASSETS = Path(__file__).with_name("card_assets")
 _INK = "#17161a"
 _DAILY_PAPER = "#eee8db"
 _ACCENT = "#99442b"
@@ -53,20 +52,13 @@ class _NativeRenderer:
     def __init__(self, text_path: Path, *, legacy_daily: bool = False):
         self.legacy_daily = legacy_daily
         try:
-            from PIL import Image, ImageChops, ImageDraw, ImageEnhance
+            from PIL import Image, ImageDraw
         except ImportError as error:
             raise ValueError("Install feedroom[cards] to render cards with Pango and Pillow.") from error
 
         self.Image = Image
-        self.ImageChops = ImageChops
         self.ImageDraw = ImageDraw
-        self.ImageEnhance = ImageEnhance
         self.text_path = text_path
-        logo_path = ASSETS / "brand.webp"
-        if not logo_path.is_file():
-            raise OSError(f"Feedroom card assets are unavailable: {logo_path}")
-        with Image.open(logo_path) as image:
-            self.logo = image.convert("RGB")
 
     def text_layer(
         self,
@@ -160,13 +152,6 @@ class _NativeRenderer:
         paper = _WEEKLY_PAPER if weekly else _DAILY_PAPER
         canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), paper)
         drawer = self.ImageDraw.Draw(canvas)
-        logo = self.logo
-        if weekly:
-            logo = self.ImageChops.multiply(
-                self.ImageEnhance.Brightness(logo).enhance(1.18),
-                self.Image.new("RGB", logo.size, paper),
-            )
-        canvas.paste(logo, (866, 79))
         brand = self.text_layer("untitledagent", size=34, weight="Bold", color=paper)
         if brand is None:
             raise OSError("Card header could not be rendered.")
@@ -236,7 +221,6 @@ class _NativeRenderer:
             raise OSError("Card header could not be rendered.")
         draw.rectangle((left, 104, left + 10, 147), fill=_ACCENT)
         canvas.paste(brand, (left + 34, 126 - brand.height // 2), brand)
-        canvas.paste(self.logo.resize((108, 108)), (right - 108, 72))
         y = 670 - height // 2
         canvas.paste(lead, (left, y), lead)
         y += lead.height + gap
