@@ -18,7 +18,7 @@ cards = ["Pillow>=11,<13"]
 feedroom = "feedroom.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["feedroom", "feedroom.prompts"]
+include = ["feedroom", "feedroom.prompts", "feedroom.card_assets"]
 
 [tool.setuptools.package-data]
-feedroom = ["prompts/*.md"]
+feedroom = ["prompts/*.md", "card_assets/*.webp"]

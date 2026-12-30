@@ -6,6 +6,7 @@ services:
       - OPENROUTER_MODEL
       - THREADS_ACCESS_TOKEN
       - THREADS_ACCOUNT_ID
+      - FEEDROOM_FAKE_IP_DNS
     volumes:
       - threads-state:/data
 
@@ -22,6 +23,7 @@ services:
       - FEEDROOM_MEDIA_R2_BUCKET
       - FEEDROOM_MEDIA_R2_ACCESS_KEY_ID
       - FEEDROOM_MEDIA_R2_SECRET_ACCESS_KEY
+      - FEEDROOM_FAKE_IP_DNS
 
 volumes:
   threads-state:

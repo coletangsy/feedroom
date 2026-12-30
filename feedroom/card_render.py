@@ -27,6 +27,7 @@ _STORY_BOTTOM = CARD_HEIGHT - _CARD_PADDING - 50
 _STORY_GAP = 43
 _HIGHLIGHT_SUMMARY_GAP = 66
 _DATE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
+ASSETS = Path(__file__).with_name("card_assets")
 _INK = "#17161a"
 _DAILY_PAPER = "#eee8db"
 _ACCENT = "#99442b"
@@ -52,13 +53,20 @@ class _NativeRenderer:
     def __init__(self, text_path: Path, *, legacy_daily: bool = False):
         self.legacy_daily = legacy_daily
         try:
-            from PIL import Image, ImageDraw
+            from PIL import Image, ImageChops, ImageDraw, ImageEnhance
         except ImportError as error:
             raise ValueError("Install feedroom[cards] to render cards with Pango and Pillow.") from error
 
         self.Image = Image
+        self.ImageChops = ImageChops
         self.ImageDraw = ImageDraw
+        self.ImageEnhance = ImageEnhance
         self.text_path = text_path
+        logo_path = ASSETS / "brand.webp"
+        if not logo_path.is_file():
+            raise OSError(f"Feedroom card assets are unavailable: {logo_path}")
+        with Image.open(logo_path) as image:
+            self.logo = image.convert("RGB")
 
     def text_layer(
         self,
@@ -151,19 +159,19 @@ class _NativeRenderer:
     def _compose(self, layout: _CardLayout, *, weekly: bool) -> PillowImage:
         paper = _WEEKLY_PAPER if weekly else _DAILY_PAPER
         canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), paper)
-        drawer = self.ImageDraw.Draw(canvas)
-        brand = self.text_layer("untitledagent", size=34, weight="Bold", color=paper)
-        if brand is None:
-            raise OSError("Card header could not be rendered.")
-        pill_right = 97 + brand.width + 18
-        drawer.rounded_rectangle((79, 79, pill_right, 136), radius=14, fill=_INK)
-        canvas.paste(brand, (97, 93), brand)
+        logo = self.logo
+        if weekly:
+            logo = self.ImageChops.multiply(
+                self.ImageEnhance.Brightness(logo).enhance(1.18),
+                self.Image.new("RGB", logo.size, paper),
+            )
+        canvas.paste(logo, (866, 79))
         if weekly or self.legacy_daily:
             label = "一週回看" if weekly else "每日 AI 摘要"
             edition = self.text_layer(label, size=42, weight="Bold", color=_INK)
             if edition is None:
                 raise OSError("Card header could not be rendered.")
-            canvas.paste(edition, (pill_right + 24, 88), edition)
+            canvas.paste(edition, (79, 88), edition)
         canvas.paste(layout.metadata, (79, 159), layout.metadata)
         story_top = _WEEKLY_STORY_TOP if weekly else (_DAILY_STORY_TOP + _STORY_BOTTOM - layout.height) // 2
         canvas.paste(layout.headline, (79, story_top), layout.headline)
@@ -216,11 +224,7 @@ class _NativeRenderer:
         canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), _DAILY_PAPER)
         draw = self.ImageDraw.Draw(canvas)
         left, right = _CARD_PADDING, CARD_WIDTH - _CARD_PADDING
-        brand = self.text_layer("untitledagent", size=43, weight="Bold", color=_INK)
-        if brand is None:
-            raise OSError("Card header could not be rendered.")
-        draw.rectangle((left, 104, left + 10, 147), fill=_ACCENT)
-        canvas.paste(brand, (left + 34, 126 - brand.height // 2), brand)
+        canvas.paste(self.logo.resize((108, 108)), (right - 108, 72))
         y = 670 - height // 2
         canvas.paste(lead, (left, y), lead)
         y += lead.height + gap

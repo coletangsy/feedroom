@@ -55,11 +55,13 @@ class NativeCardLayoutTests(TestCase):
                     self.assertEqual(struct.unpack(">II", header[16:24]), (1080, 1350))
                     paper = (231, 235, 223) if weekly else (238, 232, 219)
                     with Image.open(path) as image:
-                        self.assertEqual(image.getpixel((930, 140)), paper)
+                        self.assertGreater(len(image.crop((866, 79, 1001, 214)).getcolors(100000)), 1)
+                        if not weekly:
+                            self.assertEqual(image.getpixel((90, 100)), paper)
         commands = [request.args[0] for request in render_text.call_args_list]
         self.assertFalse(any("--text=每日 AI 摘要" in command for command in commands))
         self.assertEqual(sum("--text=一週回看" in command for command in commands), 2)
-        self.assertTrue(any("--text=untitledagent" in command for command in commands))
+        self.assertFalse(any("--text=untitledagent" in command for command in commands))
         for text in ("第二張卡帶有 literal <b>標記</b> 同罕見字𠵱", "來源 另一來源"):
             self.assertTrue(any(f"--text={text}" in command for command in commands))
         self.assertFalse(any("--markup" in command for command in commands))
@@ -79,8 +81,9 @@ class NativeCardLayoutTests(TestCase):
                 with Image.open(path) as image:
                     self.assertEqual(image.size, (1080, 1350))
                     self.assertEqual(image.getpixel((79, 1187)), (179, 169, 155))
-                    self.assertEqual(image.getpixel((80, 120)), (153, 68, 43))
-                    self.assertEqual(image.getpixel((944, 126)), (238, 232, 219))
+                    self.assertEqual(image.getpixel((80, 120)), (238, 232, 219))
+                    self.assertNotEqual(image.getpixel((944, 126)), (238, 232, 219))
+                    self.assertEqual(image.getpixel((140, 126)), (238, 232, 219))
                     colors = {c for _, c in image.crop((79, 215, 1001, 1150)).getcolors(100000)}
                     self.assertIn((153, 68, 43), colors)
                     self.assertIn((23, 22, 26), colors)
@@ -90,7 +93,7 @@ class NativeCardLayoutTests(TestCase):
                 calls = [cmd for cmd in commands if f"--text={title}" in cmd]
                 self.assertTrue(calls)
                 self.assertFalse(any("--wrap=word-char" in cmd for cmd in calls))
-            self.assertTrue(any("--text=untitledagent" in command for command in commands))
+            self.assertFalse(any("--text=untitledagent" in command for command in commands))
             self.assertEqual(sum("--text=2026-12-18" in cmd for cmd in commands), 1)
             summary = next(arg for cmd in commands for arg in cmd if arg.startswith("--text=Kimi"))
             self.assertIn("Kimi‑K3", summary)
