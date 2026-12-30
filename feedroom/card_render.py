@@ -159,7 +159,6 @@ class _NativeRenderer:
     def _compose(self, layout: _CardLayout, *, weekly: bool) -> PillowImage:
         paper = _WEEKLY_PAPER if weekly else _DAILY_PAPER
         canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), paper)
-        drawer = self.ImageDraw.Draw(canvas)
         logo = self.logo
         if weekly:
             logo = self.ImageChops.multiply(
@@ -167,18 +166,12 @@ class _NativeRenderer:
                 self.Image.new("RGB", logo.size, paper),
             )
         canvas.paste(logo, (866, 79))
-        brand = self.text_layer("untitledagent", size=34, weight="Bold", color=paper)
-        if brand is None:
-            raise OSError("Card header could not be rendered.")
-        pill_right = 97 + brand.width + 18
-        drawer.rounded_rectangle((79, 79, pill_right, 136), radius=14, fill=_INK)
-        canvas.paste(brand, (97, 93), brand)
         if weekly or self.legacy_daily:
             label = "一週回看" if weekly else "每日 AI 摘要"
             edition = self.text_layer(label, size=42, weight="Bold", color=_INK)
             if edition is None:
                 raise OSError("Card header could not be rendered.")
-            canvas.paste(edition, (pill_right + 24, 88), edition)
+            canvas.paste(edition, (79, 88), edition)
         canvas.paste(layout.metadata, (79, 159), layout.metadata)
         story_top = _WEEKLY_STORY_TOP if weekly else (_DAILY_STORY_TOP + _STORY_BOTTOM - layout.height) // 2
         canvas.paste(layout.headline, (79, story_top), layout.headline)
@@ -231,11 +224,6 @@ class _NativeRenderer:
         canvas = self.Image.new("RGB", (CARD_WIDTH, CARD_HEIGHT), _DAILY_PAPER)
         draw = self.ImageDraw.Draw(canvas)
         left, right = _CARD_PADDING, CARD_WIDTH - _CARD_PADDING
-        brand = self.text_layer("untitledagent", size=43, weight="Bold", color=_INK)
-        if brand is None:
-            raise OSError("Card header could not be rendered.")
-        draw.rectangle((left, 104, left + 10, 147), fill=_ACCENT)
-        canvas.paste(brand, (left + 34, 126 - brand.height // 2), brand)
         canvas.paste(self.logo.resize((108, 108)), (right - 108, 72))
         y = 670 - height // 2
         canvas.paste(lead, (left, y), lead)
