@@ -4,7 +4,10 @@
 
 ### Changed
 
+- Prefer recognizable AI brands and builder topics in daily collection and selection. Add verified Claude, Cursor, Qwen, Mistral, Ollama and NVIDIA Developer feeds, and lower the weight of the AWS Machine Learning Blog and routine GitHub point-release feeds.
+- Keep academic papers to at most three slots in the daily twelve-item shortlist, while retaining the eight-paper reading list used by Thursday `paper-publish`.
 - Remove the untitledagent name from the top left of daily, weekly and saved roundup cards. Keep the brand logo, drop the empty name pill and accent mark, and left-align remaining header labels.
+- Drop the unused weekly caption `start` argument. Insights keeps its own Hong Kong timezone so the report can still run on the standard library.
 
 ### Fixed
 

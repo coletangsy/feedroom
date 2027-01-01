@@ -7,10 +7,10 @@ from urllib.robotparser import RobotFileParser
 
 from editorial_support import CARD_LINES, HEADLINES, collected, daily_stories, editorial, story
 from feedroom.briefing import select_draft
-from feedroom.collector import candidate, title_id
+from feedroom.collector import DAILY_READING_SLOTS, candidate, title_id
 from feedroom.evidence import ArticleReader
 from feedroom.weekly_writer import _complete_weekly
-from feedroom.writer import EditorialError, complete, write_draft
+from feedroom.writer import EditorialError, complete, read_prompt, write_draft
 
 
 ARTICLE = story("Open model inference benchmark release", "https://example.com/story", "Researchers report 72% accuracy.")
@@ -79,6 +79,32 @@ class WriterTests(TestCase):
         self.assertIn(ALTERNATE["id"], result.related_ids)
         self.assertIn(title_id(ALTERNATE["title"]), result.related_ids)
         self.assertTrue(result.made_with_ai)
+
+    def test_daily_selection_prompt_prefers_recognizable_brands_and_builder_angles(self):
+        prompt = read_prompt("threads")
+        for phrase in ("Claude／Anthropic", "OpenAI", "Google／Gemini", "Cursor", "DeepSeek",
+                       "coding agents", "AWS SageMaker", "SDK／library", "香港粵語", "items"):
+            self.assertIn(phrase, prompt)
+        self.assertIn("連結", read_prompt("paper"))
+        self.assertIn("原文連結", read_prompt("weekly"))
+
+    def test_daily_writer_keeps_papers_to_a_small_minority_of_the_shortlist(self):
+        news = [story(f"Vendor{index} ships Product{index} Model{index}", f"https://example.com/news-{index}",
+                      "A new API model release.") for index in range(10)]
+        papers = [candidate("Hugging Face Daily Papers", f"Study{index} measures Dataset{index} Metric{index}",
+                            f"https://arxiv.org/abs/2611.{index:05d}", "2026-11-15",
+                            "A study of agent memory.", 7, section="reading", upvotes=120)
+                  for index in range(6)]
+        with (
+            patch.object(ArticleReader, "text", return_value=""),
+            patch("feedroom.writer.complete", return_value=DRAFT) as model,
+        ):
+            write_draft(collected(*papers, *news), set())
+
+        events = model.call_args.args[0]["events"]
+        self.assertEqual(len(events), 12)
+        self.assertEqual(sum(event["lane"] == "reading" for event in events), DAILY_READING_SLOTS)
+        self.assertEqual(sum(event["lane"] == "latest" for event in events), 9)
 
     def test_retries_grounding_errors_without_using_numbers_from_other_events(self):
         valid = editorial(DRAFT["items"][0]["headline"])

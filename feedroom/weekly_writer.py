@@ -21,7 +21,7 @@ def _caption_heading(cutoff: datetime) -> str:
     return f"{iso.year}-W{iso.week:02d} | 一週回看"
 
 
-def format_weekly_post(headlines: list[tuple[str, str]], *, cutoff: datetime, start: datetime) -> str | None:
+def format_weekly_post(headlines: list[tuple[str, str]], *, cutoff: datetime) -> str | None:
     """Format the weekly caption within Threads' text limit. Source URLs go in the reply."""
 
     return format_caption(_caption_heading(cutoff), (headline for headline, _ in headlines), limit=MAX_POST_CHARS)
@@ -121,7 +121,7 @@ def _validate(
                 continue
             raise EditorialError("Select at most one story outside the daily publication base.")
         proposed = [*captions, (headline, event["primary"]["url"])]
-        caption = format_weekly_post(proposed, cutoff=cutoff, start=start)
+        caption = format_weekly_post(proposed, cutoff=cutoff)
         fits = caption is not None and thread_length("\n".join(url for _, url in proposed)) <= MAX_POST_CHARS
         if fits or not final:
             seen.add(event_id)
