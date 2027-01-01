@@ -5,7 +5,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from feedroom.collector import (
+    DAILY_READING_SLOTS,
+    DAILY_SHORTLIST_SIZE,
     FEEDS,
+    GITHUB_RELEASE_WEIGHT,
     TLDR_AI_FEED,
     canonical_url,
     collect,
@@ -56,13 +59,23 @@ class NewsCollectorTests(unittest.TestCase):
         feeds = {feed.name: feed for feed in (*FEEDS, TLDR_AI_FEED)}
 
         self.assertEqual(feeds["AWS Machine Learning Blog"].url, "https://aws.amazon.com/blogs/machine-learning/feed/")
+        self.assertEqual(feeds["AWS Machine Learning Blog"].weight, 2)
         self.assertEqual(feeds["Apple ML Research"].url, "https://machinelearning.apple.com/rss.xml")
         self.assertEqual(feeds["Microsoft Research"].url, "https://www.microsoft.com/en-us/research/feed/")
         self.assertEqual(feeds["Databricks"].url, "https://www.databricks.com/feed")
         self.assertEqual(feeds["PyTorch"].url, "https://pytorch.org/blog/feed.xml")
         self.assertEqual(feeds["MIT Technology Review AI"].url, "https://www.technologyreview.com/topic/artificial-intelligence/feed/")
+        self.assertEqual(feeds["Claude"].url, "https://claude.com/resources/articles/rss.xml")
+        self.assertEqual(feeds["Cursor"].url, "https://cursor.com/changelog/rss.xml")
+        self.assertEqual(feeds["Qwen"].url, "https://qwen.ai/research/rss")
+        self.assertEqual(feeds["Mistral"].url, "https://mistral.ai/news/rss")
+        self.assertEqual(feeds["Ollama"].url, "https://ollama.com/blog/rss.xml")
+        self.assertEqual(feeds["NVIDIA Developer"].url, "https://developer.nvidia.com/blog/feed/")
         self.assertEqual(feeds["TLDR AI"].url, "https://tldr.tech/api/rss/ai")
+        self.assertEqual(GITHUB_RELEASE_WEIGHT, 2)
         self.assertEqual(len(feeds), len({feed.url for feed in feeds.values()}))
+        self.assertIsNotNone(score_item("Qwen4-Max teammate", "https://qwen.ai/blog?id=qwen4-max", "", 5))
+        self.assertIsNotNone(score_item("Cursor changelog", "https://cursor.com/changelog/agent-sdk", "", 5))
 
     def test_tldr_issue_entries_keep_exact_links_and_drop_sponsors(self):
         entries = tldr_issue_entries('<article><a class="font-bold" href="https://example.com/story"><h3>New AI model</h3></a><div class="newsletter-html">A useful summary.</div></article><article><a class="font-bold" href="https://example.com/sponsor"><h3>AI platform (Sponsor)</h3></a><div class="newsletter-html">Sponsored.</div></article>')
@@ -140,6 +153,42 @@ class NewsCollectorTests(unittest.TestCase):
         self.assertEqual([(item["url"], item["upvotes"]) for item in result["candidates"][1:]], [
             ("https://arxiv.org/abs/2609.12345", 112), ("https://arxiv.org/abs/2609.12348", 100),
         ])
+
+    def test_daily_shortlist_keeps_papers_in_a_small_minority(self):
+        now = datetime(2026, 11, 20, tzinfo=UTC)
+        news = [
+            {"title": f"Claude model release {index}", "url": f"https://example.com/news-{index}",
+             "summary": "A new API model release.", "published_at": now.isoformat()}
+            for index in range(10)
+        ]
+        papers = [{"paper": {
+            "id": f"2611.{index:05d}", "title": f"Research on model inference {index}",
+            "summary": "Research on inference.", "publishedAt": now.isoformat(), "upvotes": 200 - index,
+        }} for index in range(8)]
+
+        result = self.collect_with(news, paper_response=json.dumps(papers).encode(), max_items=40, as_of=now)
+        shortlist = result["candidates"][:DAILY_SHORTLIST_SIZE]
+        reading = [item for item in result["candidates"] if item["section"] == "reading"]
+
+        self.assertEqual(sum(item["section"] == "reading" for item in shortlist), DAILY_READING_SLOTS)
+        self.assertGreaterEqual(sum(item["section"] == "latest" for item in shortlist), DAILY_SHORTLIST_SIZE - DAILY_READING_SLOTS)
+        self.assertEqual(len(reading), 8)
+        self.assertEqual(result["candidates"][0]["section"], "latest")
+
+    def test_reading_only_collection_keeps_the_full_paper_shortlist(self):
+        now = datetime(2026, 11, 20, tzinfo=UTC)
+        papers = [{"paper": {
+            "id": f"2611.{index:05d}", "title": f"Research on model inference {index}",
+            "summary": "Research on inference.", "publishedAt": now.isoformat(), "upvotes": 200 - index,
+        }} for index in range(8)]
+        with patch.multiple("feedroom.collector", FEEDS=(), GITHUB_RELEASES=(),
+                            tldr_entries=Mock(return_value=[]), hn_entries=Mock(return_value=[]),
+                            dair_entries=Mock(return_value=[]),
+                            fetch=Mock(return_value=json.dumps(papers).encode())):
+            result = collect(0, 8, as_of=now, reading_only=True)
+
+        self.assertEqual(len(result["candidates"]), 8)
+        self.assertTrue(all(item["section"] == "reading" for item in result["candidates"]))
 
     def test_failed_sources_keep_context_and_do_not_hide_other_candidates(self):
         now = datetime(2026, 11, 18, tzinfo=UTC)

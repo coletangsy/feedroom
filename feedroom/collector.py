@@ -27,12 +27,17 @@ from .http import NoRedirect, PublicHTTPSHandler, SameHostRedirect, require_http
 LOOKBACK_HOURS = 36
 READING_LOOKBACK_DAYS = 90
 SNIPPET_LENGTH = 1200
+DAILY_SHORTLIST_SIZE = 12
+DAILY_READING_SLOTS = 3
+READING_SHORTLIST_SIZE = 8
+GITHUB_RELEASE_WEIGHT = 2
 USER_AGENT = "feedroom/0.1 (+https://github.com/coletangsy/feedroom)"
 SCOPED_TERMS = (
     "ai", "artificial intelligence", "llm", "language model", "gpt", "gemini",
     "claude", "agent", "machine learning", "deep learning", "data science",
     "mlops", "inference", "embedding", "benchmark", "transformer", "rag",
     "hugging face", "openai", "anthropic", "deepmind", "model",
+    "cursor", "deepseek", "qwen", "mistral", "grok", "xai", "ollama", "nvidia",
     "data engineering", "data platform", "recommendation", "recommender",
     "experimentation", "a/b test", "forecasting",
 )
@@ -59,22 +64,28 @@ class Feed:
 
 FEEDS = (
     Feed("OpenAI", "https://openai.com/news/rss.xml", 5),
+    Feed("Claude", "https://claude.com/resources/articles/rss.xml", 5),
     Feed("Google AI", "https://blog.google/technology/ai/rss/", 5),
     Feed("Google DeepMind", "https://deepmind.google/blog/rss.xml", 3),
     Feed("Google Research", "https://research.google/blog/rss/", 3),
     Feed("Google Innovation & AI", "https://blog.google/innovation-and-ai/rss/", 4),
+    Feed("Cursor", "https://cursor.com/changelog/rss.xml", 5),
+    Feed("Qwen", "https://qwen.ai/research/rss", 5),
+    Feed("Mistral", "https://mistral.ai/news/rss", 4),
+    Feed("Ollama", "https://ollama.com/blog/rss.xml", 4),
     Feed("Meta Engineering AI Research", "https://engineering.fb.com/category/ai-research/feed/", 5),
     Feed("Microsoft Research", "https://www.microsoft.com/en-us/research/feed/", 3),
     Feed("Netflix TechBlog", "https://netflixtechblog.com/feed", 4),
     Feed("Spotify Engineering", "https://engineering.atspotify.com/feed/", 4),
     Feed("Hugging Face", "https://huggingface.co/blog/feed.xml", 5),
     Feed("Apple ML Research", "https://machinelearning.apple.com/rss.xml", 3),
-    Feed("AWS Machine Learning Blog", "https://aws.amazon.com/blogs/machine-learning/feed/", 4),
+    Feed("AWS Machine Learning Blog", "https://aws.amazon.com/blogs/machine-learning/feed/", 2),
     Feed("Databricks", "https://www.databricks.com/feed", 4),
     Feed("PyTorch", "https://pytorch.org/blog/feed.xml", 5),
     Feed("The Verge AI", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", 2),
     Feed("TechCrunch AI", "https://techcrunch.com/category/artificial-intelligence/feed/", 2),
     Feed("NVIDIA Blog", "https://blogs.nvidia.com/feed/", 3),
+    Feed("NVIDIA Developer", "https://developer.nvidia.com/blog/feed/", 3),
     Feed("MIT Technology Review AI", "https://www.technologyreview.com/topic/artificial-intelligence/feed/", 3),
 )
 TLDR_AI_FEED = Feed("TLDR AI", "https://tldr.tech/api/rss/ai", 2)
@@ -451,10 +462,28 @@ def github_entries(name: str, repository: str) -> list[dict[str, str]]:
     } for release in payload if not release.get("draft")]
 
 
+def _reading_shortlist(popular: list[dict[str, Any]], curated: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [*popular[:1], *curated[:1], *popular[1:], *curated[1:]][:READING_SHORTLIST_SIZE]
+
+
+def _order_daily(latest: list[dict[str, Any]], reading: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep fresh news in front and leave later papers available for the Thursday snapshot."""
+    papers = reading[:DAILY_READING_SLOTS]
+    news = latest[:max(DAILY_SHORTLIST_SIZE - len(papers), 0)]
+    shortlist = [*news, *papers]
+    leftover_news = latest[len(news):]
+    if len(shortlist) < DAILY_SHORTLIST_SIZE:
+        pad = DAILY_SHORTLIST_SIZE - len(shortlist)
+        shortlist.extend(leftover_news[:pad])
+        leftover_news = leftover_news[pad:]
+    return [*shortlist, *reading[len(papers):], *leftover_news]
+
+
 def _order_candidates(
     raw_candidates: list[dict[str, Any]], *, daily_keys: Set[str], published_ids: Set[str],
+    daily: bool = True,
 ) -> list[dict[str, Any]]:
-    """Prioritize covered stories, then alternate news with the reading shortlist."""
+    """Prioritize covered stories, then keep daily news ahead of a small paper minority."""
     def rank(item: dict[str, Any]) -> tuple:
         return (not matches_daily(item, daily_keys), item["section"] != "latest",
                 -item.get("upvotes", 0), -item["score"], item["published_at"])
@@ -481,7 +510,10 @@ def _order_candidates(
             papers = curated if item["source"] == DAIR_AI_PAPERS.name else popular
             papers.append(item)
 
-    reading = [*popular[:1], *curated[:1], *popular[1:], *curated[1:]][:8]
+    reading = _reading_shortlist(popular, curated)
+    if daily:
+        ordered.extend(_order_daily(latest, reading))
+        return ordered
     for pair in zip_longest(latest, reading):
         ordered.extend(item for item in pair if item is not None)
     return ordered
@@ -530,7 +562,7 @@ def collect(
         for name, repository in GITHUB_RELEASES:
             with _source_errors(errors, name):
                 for entry in github_entries(name, repository):
-                    score = score_item(entry["title"], entry["url"], entry["summary"], 4, github_release=True)
+                    score = score_item(entry["title"], entry["url"], entry["summary"], GITHUB_RELEASE_WEIGHT, github_release=True)
                     if score is not None and (week_start is not None or in_window(entry["published_at"], cutoff, now)):
                         add_candidate(entry, name, score, tags=["github-release"])
 
@@ -549,7 +581,9 @@ def collect(
         listed_daily_links = {item["url"] for item in raw_candidates if matches_daily(item, daily_keys)}
         raw_candidates = [item for item in raw_candidates if in_weekly_window(item, week_start, now, daily_keys)]
 
-    ordered = _order_candidates(raw_candidates, daily_keys=daily_keys, published_ids=published_ids)
+    ordered = _order_candidates(
+        raw_candidates, daily_keys=daily_keys, published_ids=published_ids, daily=week_start is None,
+    )
     result = {"collected_at": now.isoformat().replace("+00:00", "Z"), "lookback_hours": lookback_hours,
               "reading_lookback_days": reading_lookback_days, "candidates": ordered[:max_items], "collection_errors": errors}
     if week_start is not None:

@@ -11,7 +11,7 @@ from urllib.request import Request, build_opener
 from .briefing import (
     MAX_CARD_SUMMARY, MAX_POST_CHARS, SENTENCE_END, CardDraft, Draft, daily_draft, thread_length,
 )
-from .collector import DAILY_PAPERS, DAIR_AI_PAPERS, MIN_HF_UPVOTES
+from .collector import DAILY_PAPERS, DAILY_READING_SLOTS, DAILY_SHORTLIST_SIZE, DAIR_AI_PAPERS, MIN_HF_UPVOTES
 from .evidence import ArticleReader, source_evidence, unseen_groups
 from .http import NoRedirect
 
@@ -256,12 +256,18 @@ def _daily_evidence(candidates: list[dict], used: set[str]) -> tuple[dict, dict]
     groups = {}
     reader = ArticleReader()
     evidence = {}
+    reading_kept = 0
     for group in unseen_groups(candidates, used):
         group = [
             item for item in group
             if item["section"] == "latest" or item["source"] == DAIR_AI_PAPERS.name
             or (item["source"] == DAILY_PAPERS and item.get("upvotes", 0) >= MIN_HF_UPVOTES)
         ]
+        if not group:
+            continue
+        if group[0]["section"] == "reading":
+            if reading_kept >= DAILY_READING_SLOTS:
+                continue
         usable = []
         for item in group[:3]:
             source = source_evidence(item, reader)
@@ -273,7 +279,9 @@ def _daily_evidence(candidates: list[dict], used: set[str]) -> tuple[dict, dict]
         primary = usable[0][0]
         groups[event] = [primary, *(item for item in group if item is not primary)]
         evidence[event] = [source for _, source in usable]
-        if len(groups) >= 12:
+        if primary["section"] == "reading":
+            reading_kept += 1
+        if len(groups) >= DAILY_SHORTLIST_SIZE:
             break
     return groups, evidence
 

@@ -37,9 +37,8 @@ def evidence(item, *, article=""):
 
 class WeeklyWriterTests(TestCase):
     def test_week_label_uses_the_iso_week_of_the_hong_kong_cutoff(self):
-        start = datetime(2026, 12, 28, 16, tzinfo=UTC)
         cutoff = datetime(2027, 1, 3, 10, tzinfo=UTC)
-        text = format_weekly_post([("甲項研究", "https://example.com/a")], cutoff=cutoff, start=start)
+        text = format_weekly_post([("甲項研究", "https://example.com/a")], cutoff=cutoff)
         self.assertEqual(text, "2026-W53 | 一週回看\n\n- 甲項研究")
 
     def test_builds_adjacent_same_headline_cards_and_weekly_caption(self):
